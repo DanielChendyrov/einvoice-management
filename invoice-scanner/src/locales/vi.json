@@ -1,0 +1,63 @@
+{
+  "common": {
+    "loading": "Đang tải...",
+    "error": "Lỗi",
+    "cancel": "Hủy",
+    "ok": "OK",
+    "retry": "Thử lại",
+    "logout": "Đăng xuất",
+    "language": "Ngôn ngữ"
+  },
+  "login": {
+    "title": "Quét hóa đơn",
+    "subtitle": "Đăng nhập để bắt đầu quét",
+    "username": "Tên đăng nhập",
+    "password": "Mật khẩu",
+    "signIn": "Đăng nhập",
+    "defaultHint": "Mặc định: admin / Admin@123",
+    "validationMissing": "Vui lòng nhập tên đăng nhập và mật khẩu",
+    "failedTitle": "Đăng nhập thất bại",
+    "failedGeneric": "Đăng nhập thất bại. Kiểm tra lại thông tin đăng nhập."
+  },
+  "tabs": {
+    "scan": "Quét",
+    "scanTitle": "Quét hóa đơn",
+    "history": "Lịch sử",
+    "historyTitle": "Lịch sử quét"
+  },
+  "camera": {
+    "permissionRequired": "Cần cấp quyền truy cập camera để quét hóa đơn.",
+    "grantPermission": "Cấp quyền",
+    "photoFailedTitle": "Lỗi",
+    "photoFailed": "Không thể chụp ảnh",
+    "gallery": "Thư viện",
+    "alignHint": "Đặt hóa đơn nằm trong khung hình",
+    "retake": "Chụp lại",
+    "uploadScan": "Tải lên & quét",
+    "processing": "Đang xử lý hóa đơn...",
+    "uploadErrorTitle": "Lỗi tải lên",
+    "uploadFailed": "Tải lên thất bại.",
+    "result": {
+      "success": "Đã trích xuất hóa đơn thành công!\nĐộ tin cậy: {{confidence}}\nThời gian: {{time}}ms",
+      "failed": "OCR thất bại: {{error}}",
+      "timeout": "Xử lý mất quá nhiều thời gian. Kiểm tra bảng điều khiển để xem kết quả.",
+      "statusCheckFailed": "Không thể kiểm tra trạng thái xử lý.",
+      "unknownError": "Lỗi không xác định",
+      "confidenceNotAvailable": "Không có"
+    }
+  },
+  "history": {
+    "loading": "Đang tải lịch sử quét...",
+    "empty": "Chưa có lần quét nào",
+    "emptyHint": "Chụp ảnh hóa đơn ở tab Quét để bắt đầu.",
+    "confidence": "Độ tin cậy: {{value}}%",
+    "time": "Thời gian: {{value}}s"
+  },
+  "status": {
+    "Pending": "Chờ xử lý",
+    "Processing": "Đang xử lý",
+    "Completed": "Hoàn thành",
+    "Failed": "Thất bại",
+    "ManualReview": "Cần duyệt thủ công"
+  }
+}

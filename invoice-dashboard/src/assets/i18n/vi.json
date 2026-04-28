@@ -1,0 +1,196 @@
+{
+  "common": {
+    "loading": "Đang tải...",
+    "cancel": "Hủy",
+    "save": "Lưu",
+    "saveChanges": "Lưu thay đổi",
+    "saving": "Đang lưu...",
+    "edit": "Chỉnh sửa",
+    "delete": "Xóa",
+    "back": "Quay lại",
+    "previous": "Trước",
+    "next": "Sau",
+    "all": "Tất cả",
+    "yes": "Có",
+    "no": "Không",
+    "empty": "---",
+    "source": "Nguồn",
+    "time": "Thời gian",
+    "confidence": "Độ tin cậy",
+    "status": "Trạng thái",
+    "action": "Thao tác",
+    "file": "Tệp"
+  },
+  "app": {
+    "title": "Hóa đơn OCR",
+    "nav": {
+      "dashboard": "Tổng quan",
+      "invoices": "Hóa đơn",
+      "scan": "Quét",
+      "logout": "Đăng xuất"
+    },
+    "language": {
+      "label": "Ngôn ngữ",
+      "vi": "Tiếng Việt",
+      "en": "English"
+    }
+  },
+  "login": {
+    "subtitle": "Đăng nhập để quản lý hóa đơn",
+    "username": "Tên đăng nhập",
+    "usernamePlaceholder": "Nhập tên đăng nhập",
+    "password": "Mật khẩu",
+    "passwordPlaceholder": "Nhập mật khẩu",
+    "signIn": "Đăng nhập",
+    "signingIn": "Đang đăng nhập...",
+    "defaultHint": "Mặc định: admin / Admin@123",
+    "errorGeneric": "Đăng nhập thất bại. Vui lòng thử lại."
+  },
+  "dashboard": {
+    "title": "Tổng quan",
+    "scanInvoice": "+ Quét hóa đơn",
+    "stats": {
+      "totalInvoices": "Tổng số hóa đơn",
+      "needReview": "Cần xem lại",
+      "verified": "Đã xác thực",
+      "exported": "Đã xuất",
+      "scansInProgress": "Đang quét",
+      "failedScans": "Quét thất bại"
+    },
+    "quickActions": {
+      "title": "Thao tác nhanh",
+      "uploadImage": "Tải lên ảnh hóa đơn",
+      "reviewFlagged": "Xem lại hóa đơn cần duyệt ({{count}})",
+      "viewAll": "Xem tất cả hóa đơn"
+    },
+    "ocr": {
+      "title": "Hiệu năng OCR",
+      "summary": "Thời gian xử lý trung bình: {{seconds}}s · {{ocrExtracted}} trích xuất bằng OCR · {{manual}} tạo thủ công"
+    },
+    "loadingStats": "Đang tải thống kê..."
+  },
+  "invoiceList": {
+    "title": "Hóa đơn",
+    "scanNew": "+ Quét mới",
+    "searchPlaceholder": "Tìm theo số hóa đơn, tên công ty, hoặc mã số thuế...",
+    "filterAllStatuses": "Tất cả trạng thái",
+    "empty": "Không tìm thấy hóa đơn nào.",
+    "emptyCta": "Tải lên ảnh hóa đơn",
+    "emptyCtaSuffix": "để bắt đầu.",
+    "columns": {
+      "invoiceNumber": "Số HĐ",
+      "date": "Ngày lập",
+      "seller": "Người bán",
+      "buyer": "Người mua",
+      "total": "Tổng tiền",
+      "status": "Trạng thái",
+      "source": "Nguồn"
+    },
+    "source": {
+      "ocr": "OCR",
+      "manual": "Thủ công"
+    },
+    "taxCodePrefix": "MST",
+    "pagination": {
+      "showing": "Hiển thị {{from}}-{{to}} trên {{total}}"
+    }
+  },
+  "invoiceDetail": {
+    "backToList": "← Quay lại danh sách",
+    "heading": "Hóa đơn {{number}}",
+    "noNumber": "(chưa có số)",
+    "markVerified": "Đánh dấu đã xác thực",
+    "needsManualCorrection": "Độ tin cậy OCR của hóa đơn này thấp. Vui lòng xem lại và chỉnh sửa dữ liệu trích xuất.",
+    "notFound": "Không tìm thấy hóa đơn.",
+    "loading": "Đang tải hóa đơn...",
+    "scanInfo": {
+      "title": "Thông tin quét",
+      "sourceFile": "Tệp nguồn:",
+      "ocrConfidence": "Độ tin cậy OCR:",
+      "processingTime": "Thời gian xử lý:"
+    },
+    "sections": {
+      "details": "Chi tiết hóa đơn",
+      "general": "Thông tin chung",
+      "seller": "Người bán",
+      "buyer": "Người mua",
+      "lineItems": "Chi tiết hàng hóa"
+    },
+    "fields": {
+      "date": "Ngày lập:",
+      "payment": "Hình thức thanh toán:",
+      "status": "Trạng thái:",
+      "name": "Tên:",
+      "taxCode": "Mã số thuế:",
+      "address": "Địa chỉ:",
+      "contact": "Người liên hệ:"
+    },
+    "lineItems": {
+      "number": "STT",
+      "description": "Tên hàng hóa",
+      "unit": "ĐVT",
+      "qty": "SL",
+      "unitPrice": "Đơn giá",
+      "amount": "Thành tiền",
+      "empty": "Không có chi tiết hàng hóa."
+    },
+    "totals": {
+      "subtotal": "Tổng tiền chưa thuế:",
+      "vat": "Thuế GTGT {{rate}}%:",
+      "grandTotal": "Tổng cộng:"
+    }
+  },
+  "invoiceEdit": {
+    "backToDetail": "← Quay lại chi tiết",
+    "heading": "Chỉnh sửa hóa đơn {{number}}",
+    "savedSuccess": "Đã lưu thay đổi thành công.",
+    "errorGeneric": "Không thể lưu thay đổi.",
+    "sections": {
+      "general": "Thông tin chung",
+      "seller": "Người bán",
+      "buyer": "Người mua",
+      "totals": "Tổng tiền"
+    },
+    "fields": {
+      "kyHieu": "Ký hiệu hóa đơn",
+      "soHoaDon": "Số hóa đơn",
+      "ngayLap": "Ngày lập",
+      "paymentMethod": "Hình thức thanh toán",
+      "companyName": "Tên công ty",
+      "taxCode": "Mã số thuế (MST)",
+      "address": "Địa chỉ",
+      "subtotal": "Tổng tiền chưa thuế",
+      "vatRate": "Thuế suất (%)",
+      "vatAmount": "Tiền thuế GTGT",
+      "grandTotal": "Tổng cộng"
+    },
+    "paymentOptions": {
+      "tm": "TM (Tiền mặt)",
+      "ck": "CK (Chuyển khoản)",
+      "tmCk": "TM/CK"
+    }
+  },
+  "scanUpload": {
+    "title": "Quét hóa đơn",
+    "uploading": "Đang tải lên...",
+    "uploadingHint": "Vui lòng đợi trong khi tệp được xử lý",
+    "clickToSelect": "Nhấn để chọn tệp",
+    "orDragDrop": "hoặc kéo & thả ảnh hóa đơn vào đây",
+    "supports": "Hỗ trợ: JPG, PNG, PDF, BMP, TIFF (tối đa 20MB mỗi tệp)",
+    "queue": "Hàng đợi xử lý",
+    "viewInvoice": "Xem hóa đơn",
+    "processing": "Đang xử lý..."
+  },
+  "status": {
+    "Draft": "Nháp",
+    "NeedReview": "Cần xem lại",
+    "Verified": "Đã xác thực",
+    "Exported": "Đã xuất",
+    "Cancelled": "Đã hủy",
+    "Pending": "Chờ xử lý",
+    "Processing": "Đang xử lý",
+    "Completed": "Hoàn thành",
+    "Failed": "Thất bại",
+    "ManualReview": "Cần duyệt thủ công"
+  }
+}

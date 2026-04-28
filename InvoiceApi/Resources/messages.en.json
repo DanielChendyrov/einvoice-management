@@ -1,0 +1,20 @@
+{
+  "auth": {
+    "invalid_credentials": "Invalid username or password",
+    "account_disabled": "Account is disabled",
+    "username_exists": "Username already exists",
+    "email_exists": "Email already exists"
+  },
+  "invoice": {
+    "delete_not_allowed": "Only Draft or Cancelled invoices can be deleted"
+  },
+  "scan": {
+    "no_file": "No file provided",
+    "file_type_not_allowed": "File type '{0}' not allowed. Use: {1}",
+    "file_too_large": "File too large. Max: {0} MB",
+    "no_files": "No files provided",
+    "unsupported_file_type": "Unsupported file type: {0}",
+    "uploaded": "Image uploaded successfully. Processing started.",
+    "image_not_found": "Image file not found on server"
+  }
+}

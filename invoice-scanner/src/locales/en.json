@@ -1,0 +1,63 @@
+{
+  "common": {
+    "loading": "Loading...",
+    "error": "Error",
+    "cancel": "Cancel",
+    "ok": "OK",
+    "retry": "Retry",
+    "logout": "Logout",
+    "language": "Language"
+  },
+  "login": {
+    "title": "Invoice Scanner",
+    "subtitle": "Sign in to start scanning",
+    "username": "Username",
+    "password": "Password",
+    "signIn": "Sign In",
+    "defaultHint": "Default: admin / Admin@123",
+    "validationMissing": "Please enter username and password",
+    "failedTitle": "Login Failed",
+    "failedGeneric": "Login failed. Check your credentials."
+  },
+  "tabs": {
+    "scan": "Scan",
+    "scanTitle": "Scan Invoice",
+    "history": "History",
+    "historyTitle": "Scan History"
+  },
+  "camera": {
+    "permissionRequired": "Camera permission is required to scan invoices.",
+    "grantPermission": "Grant Permission",
+    "photoFailedTitle": "Error",
+    "photoFailed": "Failed to take photo",
+    "gallery": "Gallery",
+    "alignHint": "Align the invoice within the frame",
+    "retake": "Retake",
+    "uploadScan": "Upload & Scan",
+    "processing": "Processing invoice...",
+    "uploadErrorTitle": "Upload Error",
+    "uploadFailed": "Upload failed.",
+    "result": {
+      "success": "Invoice extracted successfully!\nConfidence: {{confidence}}\nTime: {{time}}ms",
+      "failed": "OCR failed: {{error}}",
+      "timeout": "Processing is taking too long. Check the dashboard for results.",
+      "statusCheckFailed": "Failed to check processing status.",
+      "unknownError": "Unknown error",
+      "confidenceNotAvailable": "N/A"
+    }
+  },
+  "history": {
+    "loading": "Loading scan history...",
+    "empty": "No scans yet",
+    "emptyHint": "Take a photo of an invoice using the Camera tab to get started.",
+    "confidence": "Confidence: {{value}}%",
+    "time": "Time: {{value}}s"
+  },
+  "status": {
+    "Pending": "Pending",
+    "Processing": "Processing",
+    "Completed": "Completed",
+    "Failed": "Failed",
+    "ManualReview": "Manual Review"
+  }
+}

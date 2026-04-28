@@ -1,0 +1,196 @@
+{
+  "common": {
+    "loading": "Loading...",
+    "cancel": "Cancel",
+    "save": "Save",
+    "saveChanges": "Save Changes",
+    "saving": "Saving...",
+    "edit": "Edit",
+    "delete": "Delete",
+    "back": "Back",
+    "previous": "Previous",
+    "next": "Next",
+    "all": "All",
+    "yes": "Yes",
+    "no": "No",
+    "empty": "---",
+    "source": "Source",
+    "time": "Time",
+    "confidence": "Confidence",
+    "status": "Status",
+    "action": "Action",
+    "file": "File"
+  },
+  "app": {
+    "title": "Invoice OCR",
+    "nav": {
+      "dashboard": "Dashboard",
+      "invoices": "Invoices",
+      "scan": "Scan",
+      "logout": "Logout"
+    },
+    "language": {
+      "label": "Language",
+      "vi": "Tiếng Việt",
+      "en": "English"
+    }
+  },
+  "login": {
+    "subtitle": "Sign in to manage your invoices",
+    "username": "Username",
+    "usernamePlaceholder": "Enter username",
+    "password": "Password",
+    "passwordPlaceholder": "Enter password",
+    "signIn": "Sign In",
+    "signingIn": "Signing in...",
+    "defaultHint": "Default: admin / Admin@123",
+    "errorGeneric": "Login failed. Please try again."
+  },
+  "dashboard": {
+    "title": "Dashboard",
+    "scanInvoice": "+ Scan Invoice",
+    "stats": {
+      "totalInvoices": "Total Invoices",
+      "needReview": "Need Review",
+      "verified": "Verified",
+      "exported": "Exported",
+      "scansInProgress": "Scans In Progress",
+      "failedScans": "Failed Scans"
+    },
+    "quickActions": {
+      "title": "Quick Actions",
+      "uploadImage": "Upload Invoice Image",
+      "reviewFlagged": "Review Flagged ({{count}})",
+      "viewAll": "View All Invoices"
+    },
+    "ocr": {
+      "title": "OCR Performance",
+      "summary": "Average processing time: {{seconds}}s · {{ocrExtracted}} extracted via OCR · {{manual}} created manually"
+    },
+    "loadingStats": "Loading stats..."
+  },
+  "invoiceList": {
+    "title": "Invoices",
+    "scanNew": "+ Scan New",
+    "searchPlaceholder": "Search by invoice #, company name, or tax code...",
+    "filterAllStatuses": "All Statuses",
+    "empty": "No invoices found.",
+    "emptyCta": "Upload an invoice image",
+    "emptyCtaSuffix": "to get started.",
+    "columns": {
+      "invoiceNumber": "Invoice #",
+      "date": "Date",
+      "seller": "Seller",
+      "buyer": "Buyer",
+      "total": "Total",
+      "status": "Status",
+      "source": "Source"
+    },
+    "source": {
+      "ocr": "OCR",
+      "manual": "Manual"
+    },
+    "taxCodePrefix": "MST",
+    "pagination": {
+      "showing": "Showing {{from}}-{{to}} of {{total}}"
+    }
+  },
+  "invoiceDetail": {
+    "backToList": "← Back to list",
+    "heading": "Invoice {{number}}",
+    "noNumber": "(no number)",
+    "markVerified": "Mark Verified",
+    "needsManualCorrection": "OCR confidence was low for this invoice. Please review and correct the extracted data.",
+    "notFound": "Invoice not found.",
+    "loading": "Loading invoice...",
+    "scanInfo": {
+      "title": "Scan Info",
+      "sourceFile": "Source file:",
+      "ocrConfidence": "OCR confidence:",
+      "processingTime": "Processing time:"
+    },
+    "sections": {
+      "details": "Invoice Details",
+      "general": "General",
+      "seller": "Seller (Nguoi ban)",
+      "buyer": "Buyer (Nguoi mua)",
+      "lineItems": "Line Items"
+    },
+    "fields": {
+      "date": "Date:",
+      "payment": "Payment:",
+      "status": "Status:",
+      "name": "Name:",
+      "taxCode": "Tax code:",
+      "address": "Address:",
+      "contact": "Contact:"
+    },
+    "lineItems": {
+      "number": "#",
+      "description": "Description",
+      "unit": "Unit",
+      "qty": "Qty",
+      "unitPrice": "Unit Price",
+      "amount": "Amount",
+      "empty": "No line items extracted."
+    },
+    "totals": {
+      "subtotal": "Subtotal (chua thue):",
+      "vat": "VAT {{rate}}%:",
+      "grandTotal": "Grand Total:"
+    }
+  },
+  "invoiceEdit": {
+    "backToDetail": "← Back to detail",
+    "heading": "Edit Invoice {{number}}",
+    "savedSuccess": "Changes saved successfully.",
+    "errorGeneric": "Failed to save changes.",
+    "sections": {
+      "general": "General Information",
+      "seller": "Seller (Nguoi ban)",
+      "buyer": "Buyer (Nguoi mua)",
+      "totals": "Totals"
+    },
+    "fields": {
+      "kyHieu": "Invoice Symbol (Ky hieu)",
+      "soHoaDon": "Invoice Number (So hoa don)",
+      "ngayLap": "Date (Ngay lap)",
+      "paymentMethod": "Payment Method",
+      "companyName": "Company Name",
+      "taxCode": "Tax Code (MST)",
+      "address": "Address",
+      "subtotal": "Subtotal (Chua thue)",
+      "vatRate": "VAT Rate (%)",
+      "vatAmount": "VAT Amount",
+      "grandTotal": "Grand Total"
+    },
+    "paymentOptions": {
+      "tm": "TM (Cash)",
+      "ck": "CK (Transfer)",
+      "tmCk": "TM/CK"
+    }
+  },
+  "scanUpload": {
+    "title": "Scan Invoice",
+    "uploading": "Uploading...",
+    "uploadingHint": "Please wait while your files are being processed",
+    "clickToSelect": "Click to select files",
+    "orDragDrop": "or drag & drop invoice images here",
+    "supports": "Supports: JPG, PNG, PDF, BMP, TIFF (max 20MB each)",
+    "queue": "Processing Queue",
+    "viewInvoice": "View Invoice",
+    "processing": "Processing..."
+  },
+  "status": {
+    "Draft": "Draft",
+    "NeedReview": "Need Review",
+    "Verified": "Verified",
+    "Exported": "Exported",
+    "Cancelled": "Cancelled",
+    "Pending": "Pending",
+    "Processing": "Processing",
+    "Completed": "Completed",
+    "Failed": "Failed",
+    "ManualReview": "Manual Review"
+  }
+}

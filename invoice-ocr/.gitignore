@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# Model caches (large)
+.cache/
+~/.cache/
+*.pdmodel
+*.pdiparams
+*.pdiparams.info
+.paddleocr/
+inference/
+
+# Local artifacts
+out/
+samples/synthetic/
+samples/real/
+samples/cache/
+*.png.json
+*.jpg.json
+.ipynb_checkpoints/
+
+# IDE
+.vscode/
+.idea/

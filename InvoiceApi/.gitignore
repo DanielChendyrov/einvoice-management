@@ -14,6 +14,7 @@ publish/
 # Rider / VS Code
 .idea/
 .vscode/
+*.lscache
 
 # Logs
 *.log

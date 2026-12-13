@@ -31,8 +31,8 @@ public class OcrInvoiceData
     public string? NgayLap { get; set; }  // raw string from OCR, parse in service
     public string? HinhThucThanhToan { get; set; }
 
-    public OcrPartyData? NguoiBan { get; set; }
-    public OcrPartyData? NguoiMua { get; set; }
+    public OcrSellerData? NguoiBan { get; set; }
+    public OcrBuyerData? NguoiMua { get; set; }
 
     public List<OcrLineItem> ChiTietHangHoa { get; set; } = new();
 
@@ -43,13 +43,36 @@ public class OcrInvoiceData
     public string? SoTienBangChu { get; set; }
 }
 
-public class OcrPartyData
+/// <summary>
+/// Người bán (seller). Distinct from OcrBuyerData because TT78 invoices
+/// never record an individual seller-side name — only the company.
+/// </summary>
+public class OcrSellerData
+{
+    public string? Ten { get; set; }
+    public string? MaSoThue { get; set; }
+    public string? DiaChi { get; set; }
+}
+
+/// <summary>
+/// Người mua (buyer). Includes TenNguoiMua (Họ tên người mua hàng) — the
+/// individual person whose name appears alongside the buyer organization.
+/// </summary>
+public class OcrBuyerData
 {
     public string? Ten { get; set; }
     public string? MaSoThue { get; set; }
     public string? DiaChi { get; set; }
     public string? TenNguoiMua { get; set; }
 }
+
+/// <summary>
+/// DEPRECATED — use OcrSellerData or OcrBuyerData directly. Kept as a
+/// type alias-by-inheritance so older serialized payloads carrying a
+/// "TenNguoiMua" field on the seller side still deserialize without
+/// throwing. New code should target the explicit Seller/Buyer types.
+/// </summary>
+public class OcrPartyData : OcrBuyerData { }
 
 public class OcrLineItem
 {

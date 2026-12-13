@@ -1,0 +1,42 @@
+# Pinned for first-week stability.
+#
+# REQUIRED: Python 3.10 or 3.11.
+#   - paddlepaddle 2.6.1 ships wheels only through 3.11
+#   - numpy<2 ships wheels only through 3.12
+#   - PyTorch 2.2-2.4 covers 3.8-3.12
+# On Python 3.12+ several packages will try to build from source,
+# which is fragile on Windows (especially when the project path
+# contains non-ASCII characters — Meson's native-file writer uses
+# cp1252 and chokes on Vietnamese diacritics).
+#
+# CPU defaults — see README for GPU/CUDA upgrade.
+
+# --- Imaging / preprocessing ---
+opencv-python==4.10.0.84
+pillow==10.2.0            # hard-pinned by vietocr 0.3.13; matching it
+numpy>=1.24,<2.0          # paddleocr is unhappy on numpy 2.x as of 2025
+pypdfium2>=4.30           # PDF rendering for invoice PDFs; pure-Python, no Poppler
+
+# --- Stage 2: table detection (TATR via HuggingFace) ---
+torch>=2.2,<2.5            # CPU build pulls automatically; for GPU see README
+torchvision>=0.17,<0.20
+transformers>=4.40,<4.45
+timm>=0.9                  # required by TATR
+safetensors
+
+# --- Stage 3: table structure recognition (SLANet via PaddleOCR PP-Structure) ---
+paddlepaddle==2.6.2        # CPU. For GPU: `pip install paddlepaddle-gpu==2.6.2`
+paddleocr==2.8.1           # ships PP-Structure / SLANet
+
+# --- Stage 4: Vietnamese text recognition ---
+vietocr==0.3.13
+
+# --- Service layer ---
+fastapi>=0.111
+uvicorn[standard]>=0.30
+pydantic>=2.7
+python-multipart           # multipart/form-data file upload
+
+# --- Dev / scripts ---
+typer>=0.12                # nice CLI for run_e2e.py
+rich>=13.7                 # pretty console output

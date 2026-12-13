@@ -1,0 +1,473 @@
+# =============================================================================
+# tt78_schema.yml
+# Canonical field schema for Vietnamese TT78 e-invoices.
+#
+# Single source of truth for the schema-anchored extractor (extractors/
+# schema_extractor.py). Each entry describes ONE canonical TT78 field —
+# what Vietnamese labels mark it on the rendered PDF, what the value
+# must look like, where on the invoice it tends to sit, and whether it's
+# required by Thông tư 78 / Decree 123.
+#
+# LEGAL BASIS (verified 2026-12-13 against chinhphu.vn / vbpl.vn)
+# The invoice template this schema models has moved twice inside the span of
+# this project's data, so a single circular cannot be cited for the corpus:
+#
+#   TT 78/2021/TT-BTC   the template this file is named after (ND 123/2020,
+#                       ND 70/2021). Applied until 31/05/2025.
+#   TT 32/2025/TT-BTC   in force 01/06/2025; replaced TT 78/2021.
+#   TT 91/2026/TT-BTC   signed 30/06/2026, in force 01/07/2026; issued under
+#                       Law 108/2025/QH15 and ND 254/2026/ND-CP.
+#
+# Consequences for how this project is described:
+#   - The 11 sample PDFs (07/2025 - 04/2026) all fall under TT 32/2025.
+#   - The 295 company XMLs (08/2024 - 12/2025) cross the boundary: records
+#     before 01/06/2025 follow TT 78/2021, the rest TT 32/2025.
+#   - Cite the circular in force for each sample period, not one year.
+#   - Whether all 25 fields below remain mandatory under TT 91/2026 has NOT
+#     been checked. That is an open item before the thesis cites it.
+#
+# The filename is kept as-is for continuity with the code that imports it.
+# Renaming to something version-neutral is a follow-up, not a correctness fix.
+#
+# Adding a new e-invoice provider does NOT require new code. If the new
+# provider uses an unfamiliar label (e.g. "Mã CQT công văn:"), append it
+# to the matching field's `labels` list. The extractor will pick it up
+# on next run.
+#
+# The structure intentionally separates four concerns:
+#   labels         — vocabulary  (varies wildly across providers)
+#   value_pattern  — syntax      (regulated by TT78, stable)
+#   region         — layout zone (helps disambiguate when a label appears twice)
+#   relative_to    — context     (e.g. "seller name is the unlabeled line
+#                                 directly above the seller MST line")
+#
+# Label variants documented here come from:
+#   • Direct observation of real invoice samples in samples/real_invoices/
+#     (MISA meInvoice, Bkav eHoadon, FAST eInvoice).
+#   • The TT78 / Decree 123 published XSD element names.
+#   • Cross-references in MEGABIZ HDDT documentation (Materials/).
+# =============================================================================
+
+# Version of the schema definition. Bump when the structure changes; the
+# extractor refuses to load schemas it doesn't understand.
+schema_version: 1
+
+# All Vietnamese label matching is case-insensitive and ignores diacritic
+# variants the OCR may introduce (e.g. "hóa" vs "hoa"). The extractor
+# strips bilingual "(English label)" annotations BEFORE matching so a
+# Bkav line "Đơn vị bán (Seller):" matches the same label as MISA's
+# "Đơn vị bán hàng:".
+
+# -----------------------------------------------------------------------------
+# Header / general information block
+# -----------------------------------------------------------------------------
+
+fields:
+
+  ky_hieu_hoa_don:
+    canonical_name: "Ký hiệu hóa đơn"
+    field_path:     "ky_hieu_hoa_don"
+    type:           "str"
+    region:         "header"
+    required:       true
+    labels:
+      - "ký\\s*hiệu"
+      - "mẫu\\s*số\\s*[-–]\\s*ký\\s*hiệu"
+      - "serial\\s*no"
+    # TT78 invoice symbols are 6–7 chars, e.g. 1C26TAA. Allow 5–8 for OCR jitter.
+    value_pattern:  "^[12]?[CK]?\\d{0,2}[A-Z]{2,4}\\d?$|^[A-Z0-9]{5,8}$"
+    notes: >
+      Format defined by Circular 78/2021/TT-BTC §4, carried into TT 32/2025
+      (see LEGAL BASIS above): prefix indicates type
+      (1=invoice with CQT code, 2=invoice without CQT code), then two digits
+      of year, then 3–4 letters identifying the issuer's batch.
+
+  so_hoa_don:
+    canonical_name: "Số hóa đơn"
+    field_path:     "so_hoa_don"
+    type:           "str"
+    region:         "header"
+    required:       true
+    labels:
+      - "số\\s*hóa\\s*đơn"
+      - "số\\s*hđ"
+      - "\\bsố\\s*:"
+      - "invoice\\s*no"
+    # 6–8 digit sequential or HD-prefixed receipt numbers. Allow leading zeros.
+    value_pattern:  "^\\d{1,10}$|^HD[O0]?\\d{3,}$"
+    notes: >
+      TT78 §4: sequential number within the ký_hiệu batch. Some retail-receipt
+      software emits HD-prefixed numbers for legacy compatibility.
+
+  ngay_lap:
+    canonical_name: "Ngày lập hóa đơn"
+    field_path:     "ngay_lap"
+    type:           "date_phrase"
+    region:         "header"
+    required:       true
+    labels:
+      - "ngày\\s*lập"
+      - "ngày\\s*bán"        # retail receipts
+      - "ngày\\s*xuất"
+      - "ngày,?\\s*tháng,?\\s*năm"
+    # Vietnamese has two surface forms: "12/01/2026" (numeric) and
+    # "Ngày 12 tháng 01 năm 2026" (verbose). The validator normalizes both.
+    value_pattern:  "^(\\d{1,2}/\\d{1,2}/\\d{2,4})$|^ngày\\s+\\d+\\s+tháng\\s+\\d+\\s+năm\\s+\\d+$"
+    notes: >
+      Bkav templates render as "Ngày (day) X tháng (month) Y năm (year) Z" —
+      the bilingual-paren stripper handles that before regex match.
+
+  ma_cqt:
+    canonical_name: "Mã của Cơ quan thuế"
+    field_path:     "ma_cqt"
+    type:           "hash"
+    region:         "header"
+    required:       false
+    labels:
+      - "mã\\s*cqt"                         # MISA short form
+      - "mã\\s*của\\s*cơ\\s*quan\\s*thuế"   # Bkav full form
+      - "mã\\s*cơ\\s*quan\\s*thuế\\s*cấp"   # FAST variant
+      - "mã\\s*cqt\\s*cấp"
+    value_pattern:  "^[0-9A-F]{30,40}$"
+    notes: >
+      The 33-character hex hash returned by Tổng cục Thuế after the e-invoice
+      is submitted and digitally signed. Not on every invoice (only
+      "có mã của CQT" types). Useful as a strong validation anchor: when
+      present, the invoice MUST exist in the regulator's database.
+
+  hinh_thuc_thanh_toan:
+    canonical_name: "Hình thức thanh toán"
+    field_path:     "hinh_thuc_thanh_toan"
+    type:           "str"
+    region:         "header"
+    required:       true
+    labels:
+      - "hình\\s*thức\\s*thanh\\s*toán"
+      - "payment\\s*method"
+    # Three regulated values: TM (tiền mặt), CK (chuyển khoản), TM/CK (mixed).
+    # Some providers spell it out: "Tiền mặt", "Chuyển khoản", "Tiền mặt/Chuyển khoản".
+    value_pattern:  "^(TM|CK|TM/CK|TM-CK|tiền\\s+mặt(?:/chuyển\\s+khoản)?|chuyển\\s+khoản)$"
+
+  don_vi_tien_te:
+    canonical_name: "Đơn vị tiền tệ"
+    field_path:     "don_vi_tien_te"
+    type:           "str"
+    region:         "header"
+    required:       false
+    labels:
+      - "đơn\\s*vị\\s*tiền\\s*tệ"
+      - "currency"
+    value_pattern:  "^[A-Z]{3}$"
+    notes: >
+      Defaults to VND if absent. Present on FAST templates that support
+      multi-currency invoices.
+
+  ty_gia:
+    canonical_name: "Tỷ giá"
+    field_path:     "ty_gia"
+    type:           "decimal"
+    region:         "header"
+    required:       false
+    labels:
+      - "tỷ\\s*giá"
+      - "exchange\\s*rate"
+
+# -----------------------------------------------------------------------------
+# Seller block (Người bán / Đơn vị bán)
+# -----------------------------------------------------------------------------
+
+  nguoi_ban.ten:
+    canonical_name: "Tên người bán"
+    field_path:     "nguoi_ban.ten"
+    type:           "str"
+    region:         "seller_block"
+    required:       true
+    labels:
+      - "đơn\\s*vị\\s*bán(\\s*hàng)?"        # Bkav, classical TT78
+      - "tên\\s*người\\s*bán"                # FAST
+      - "tên\\s*đơn\\s*vị\\s*bán"
+      - "seller"
+    # MISA templates leave the seller name UNLABELED — it's the topmost
+    # all-caps line above the seller MST. The extractor's fallback rule
+    # (unlabeled candidate immediately above ma_so_thue, region=seller_block)
+    # handles that case.
+    unlabeled_fallback:
+      relative_to:  "nguoi_ban.ma_so_thue"
+      direction:    "above"
+    notes: >
+      Seller name has no value_pattern — company names contain almost
+      anything. Anchor matching and positional fallback do the work.
+
+  nguoi_ban.ma_so_thue:
+    canonical_name: "Mã số thuế người bán"
+    field_path:     "nguoi_ban.ma_so_thue"
+    type:           "str"
+    region:         "seller_block"
+    required:       true
+    labels:
+      - "mã\\s*số\\s*thuế"
+      - "\\bmst\\b"
+      - "tax\\s*code"
+    value_pattern:  "^\\d{10}(?:-\\d{3})?$"
+    occurrence:     "first"   # On TT78 invoices the seller MST appears before the buyer MST.
+    notes: >
+      Vietnamese MST is 10 digits, optionally followed by "-NNN" branch
+      suffix. The validator runs the Vietnamese tax-code checksum.
+
+  nguoi_ban.dia_chi:
+    canonical_name: "Địa chỉ người bán"
+    field_path:     "nguoi_ban.dia_chi"
+    type:           "str"
+    region:         "seller_block"
+    required:       true
+    labels:
+      - "địa\\s*chỉ"
+      - "address"
+    occurrence:     "first"
+
+  nguoi_ban.dien_thoai:
+    canonical_name: "Điện thoại người bán"
+    field_path:     "nguoi_ban.dien_thoai"
+    type:           "str"
+    region:         "seller_block"
+    required:       false
+    labels:
+      - "điện\\s*thoại"
+      - "\\btel\\b"
+    value_pattern:  "^[\\d\\-\\s().+]{6,15}$"
+
+  nguoi_ban.so_tai_khoan:
+    canonical_name: "Số tài khoản người bán"
+    field_path:     "nguoi_ban.so_tai_khoan"
+    type:           "str"
+    region:         "seller_block"
+    required:       false
+    labels:
+      - "số\\s*tài\\s*khoản"
+      - "account\\s*no"
+
+# -----------------------------------------------------------------------------
+# Buyer block (Người mua / Đơn vị mua)
+# -----------------------------------------------------------------------------
+
+  nguoi_mua.ten:
+    canonical_name: "Tên đơn vị mua"
+    field_path:     "nguoi_mua.ten"
+    type:           "str"
+    region:         "buyer_block"
+    required:       false   # Retail receipts may have no buyer organization.
+    labels:
+      - "tên\\s*đơn\\s*vị"                       # MISA
+      - "đơn\\s*vị\\s*mua(\\s*hàng)?"
+      - "\\bđơn\\s*vị(?!\\s*(bán|tính))\\s*[(:]"  # Bkav: "Đơn vị (Company name):" — but NOT "Đơn vị bán" (seller) or "Đơn vị tính" (UOM column)
+      - "tên\\s*người\\s*mua"                    # FAST (when buyer is an organization)
+      - "company\\s*name"
+
+  nguoi_mua.ten_nguoi_mua:
+    canonical_name: "Họ tên người mua hàng (cá nhân)"
+    field_path:     "nguoi_mua.ten_nguoi_mua"
+    type:           "str"
+    region:         "buyer_block"
+    required:       false
+    labels:
+      - "họ\\s*tên\\s*người\\s*mua\\s*hàng"   # MISA, classical TT78
+      - "họ\\s*tên\\s*người\\s*mua"           # FAST
+      - "người\\s*mua\\s*hàng"
+      - "người\\s*mua"                        # Bkav: "Người mua (Buyer):"
+      - "khách\\s*hàng"
+      - "buyer"
+    notes: >
+      Distinct from nguoi_mua.ten — this is the individual person picking
+      up the invoice; the organization buying is recorded in nguoi_mua.ten.
+      Many B2C invoices have only this one (no organization).
+
+  nguoi_mua.ma_so_thue:
+    canonical_name: "Mã số thuế người mua"
+    field_path:     "nguoi_mua.ma_so_thue"
+    type:           "str"
+    region:         "buyer_block"
+    required:       false
+    labels:
+      - "mã\\s*số\\s*thuế"
+      - "mst/cccd\\s*chủ\\s*hộ"      # MISA — tax code OR national-ID for household biz
+      - "\\bmst\\b"
+      - "tax\\s*code"
+    value_pattern:  "^\\d{9,13}$|^\\d{10}(?:-\\d{3})?$"
+    occurrence:     "second"
+    notes: >
+      MISA's "MST/CCCD chủ hộ" can hold either a 10-digit MST or a 12-digit
+      national ID (CCCD) when the buyer is a household business.
+
+  nguoi_mua.dia_chi:
+    canonical_name: "Địa chỉ người mua"
+    field_path:     "nguoi_mua.dia_chi"
+    type:           "str"
+    region:         "buyer_block"
+    required:       false
+    labels:
+      - "địa\\s*chỉ"
+      - "address"
+    occurrence:     "second"
+
+  nguoi_mua.cccd:
+    canonical_name: "CCCD người mua"
+    field_path:     "nguoi_mua.cccd"
+    type:           "str"
+    region:         "buyer_block"
+    required:       false
+    labels:
+      - "cccd\\s*người\\s*mua"
+      - "số\\s*hộ\\s*chiếu"
+      - "passport"
+    value_pattern:  "^\\d{9,12}$|^[A-Z0-9]{6,12}$"
+
+# -----------------------------------------------------------------------------
+# Line items (Chi tiết hàng hóa, dịch vụ)
+# Handled separately by the line-item extractor; YAML defines headers + cells.
+# -----------------------------------------------------------------------------
+
+  chi_tiet_hang_hoa:
+    canonical_name: "Chi tiết hàng hóa, dịch vụ"
+    field_path:     "chi_tiet_hang_hoa"
+    type:           "table"
+    region:         "line_items_table"
+    required:       true
+    columns:
+      stt:
+        labels: ["\\bstt\\b", "số\\s*tt", "no\\."]
+        type: "int"
+      ten_hang_hoa:
+        labels:
+          - "tên\\s*hàng\\s*hóa"
+          - "tên\\s*hàng\\s*hoá"
+          - "tên\\s*sản\\s*phẩm"
+          - "diễn\\s*giải"
+          - "description"
+        type: "str"
+      don_vi_tinh:
+        labels: ["đơn\\s*vị\\s*tính", "\\bđvt\\b", "unit"]
+        type: "str"
+      so_luong:
+        labels: ["số\\s*lượng", "quantity", "\\bsl\\b"]
+        type: "decimal"
+      don_gia:
+        labels: ["đơn\\s*giá", "unit\\s*price"]
+        type: "decimal"
+      chiet_khau:
+        labels: ["chiết\\s*khấu", "discount"]
+        type: "decimal"
+        required: false
+      thanh_tien:
+        labels:
+          - "thành\\s*tiền\\s*chưa\\s*có\\s*thuế\\s*gtgt"   # FAST
+          - "thành\\s*tiền"
+          - "amount"
+        type: "decimal"
+      thue_suat:
+        labels: ["thuế\\s*suất(\\s*gtgt)?", "tax\\s*rate"]
+        type: "percentage"
+      tien_thue_gtgt:
+        labels: ["tiền\\s*thuế\\s*gtgt", "vat\\s*amount"]
+        type: "decimal"
+        required: false
+
+# -----------------------------------------------------------------------------
+# Totals block (TToan)
+# -----------------------------------------------------------------------------
+
+  tong_tien_chua_thue:
+    canonical_name: "Tổng tiền chưa thuế (Cộng tiền hàng)"
+    field_path:     "tong_tien_chua_thue"
+    type:           "decimal"
+    region:         "totals"
+    required:       true
+    labels:
+      - "cộng\\s*tiền\\s*hàng"                  # Bkav, classical
+      - "tổng\\s*tiền\\s*hàng"
+      - "tổng\\s*tiền\\s*chưa\\s*thuế"          # FAST
+      - "thành\\s*tiền\\s*trước\\s*thuế\\s*gtgt"  # MISA header in totals matrix
+      - "sub\\s*total"
+
+  thue_suat:
+    canonical_name: "Thuế suất GTGT"
+    field_path:     "thue_suat"
+    type:           "percentage"
+    region:         "totals"
+    required:       false   # only when single-rate; multi-rate invoices skip this
+    labels:
+      - "thuế\\s*suất\\s*gtgt"
+      - "thuế\\s*suất"
+      - "tax\\s*rate"
+    value_pattern:  "^\\d{1,2}(?:[.,]\\d+)?\\s*%?$"
+
+  tien_thue_gtgt:
+    canonical_name: "Tiền thuế GTGT"
+    field_path:     "tien_thue_gtgt"
+    type:           "decimal"
+    region:         "totals"
+    required:       true
+    labels:
+      - "tiền\\s*thuế\\s*gtgt"
+      - "tiền\\s*thuế"
+      - "tổng\\s*tiền\\s*thuế"                # FAST
+      - "vat\\s*amount"
+
+  tong_tien_thanh_toan:
+    canonical_name: "Tổng tiền thanh toán"
+    field_path:     "tong_tien_thanh_toan"
+    type:           "decimal"
+    region:         "totals"
+    required:       true
+    labels:
+      - "tổng\\s*cộng\\s*tiền\\s*thanh\\s*toán"
+      - "tổng\\s*tiền\\s*thanh\\s*toán\\s*bằng\\s*số"   # FAST
+      - "tổng\\s*tiền\\s*thanh\\s*toán"
+      - "cộng\\s*tiền\\s*thanh\\s*toán"
+      - "tổng\\s*cộng"                                  # MISA terse form
+      - "total\\s*payment"
+
+  so_tien_bang_chu:
+    canonical_name: "Số tiền viết bằng chữ"
+    field_path:     "so_tien_bang_chu"
+    type:           "str"
+    region:         "totals"
+    required:       true
+    # The value lives in a narrow cell that prints it over two or three
+    # lines ("Mot tram muoi bon trieu, hai tram muoi ba" / "nghin, bay tram
+    # nam muoi dong chan"). Without the join the field comes back cut
+    # mid-phrase on 7 of 11 invoices. See _wrapped_below for the guards.
+    wrapped_value:  true
+    labels:
+      - "số\\s*tiền\\s*viết\\s*bằng\\s*chữ"
+      - "tổng\\s*tiền\\s*thanh\\s*toán\\s*bằng\\s*chữ"   # FAST
+      - "bằng\\s*chữ"
+      - "amount\\s*in\\s*words"
+
+# -----------------------------------------------------------------------------
+# Footer block (Tra cứu, provider disclaimer)
+# -----------------------------------------------------------------------------
+
+  ma_tra_cuu:
+    canonical_name: "Mã tra cứu hóa đơn"
+    field_path:     "ma_tra_cuu"
+    type:           "str"
+    region:         "footer"
+    required:       false
+    labels:
+      - "mã\\s*tra\\s*cứu\\s*hóa\\s*đơn"
+      - "mã\\s*tra\\s*cứu\\s*hđđt"
+      - "mã\\s*tra\\s*cứu"
+    notes: >
+      Captured for completeness and for the future Tier-2 lookup-portal
+      adapter. Not part of the canonical OcrInvoiceData schema.
+
+  url_tra_cuu:
+    canonical_name: "URL tra cứu hóa đơn"
+    field_path:     "url_tra_cuu"
+    type:           "str"
+    region:         "footer"
+    required:       false
+      - "tra\\s*cứu\\s*tại\\s*website"
+      - "tra\\s*cứu\\s*tại"
+      - "website"
+    value_pattern:  "^https?://[^\\s]+$"

@@ -130,13 +130,13 @@ public class MockOcrService : IOcrService
             SoHoaDon = _random.Next(1, 10000).ToString("D7"),
             NgayLap = DateTime.Now.AddDays(-_random.Next(0, 90)).ToString("dd/MM/yyyy"),
             HinhThucThanhToan = _random.NextDouble() < 0.6 ? "CK" : "TM/CK",
-            NguoiBan = new OcrPartyData
+            NguoiBan = new OcrSellerData
             {
                 Ten = seller,
                 MaSoThue = _random.NextInt64(1000000000, 9999999999).ToString(),
                 DiaChi = $"So {_random.Next(1, 200)} Nguyen Trai, Thanh Xuan, Ha Noi"
             },
-            NguoiMua = new OcrPartyData
+            NguoiMua = new OcrBuyerData
             {
                 Ten = buyer,
                 MaSoThue = _random.NextInt64(1000000000, 9999999999).ToString(),

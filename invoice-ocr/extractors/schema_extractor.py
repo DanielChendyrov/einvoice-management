@@ -87,6 +87,7 @@ class FieldSpec:
     wrapped_value: bool        # value may continue on the line(s) below
     unlabeled_fallback: Optional[dict]   # {relative_to, direction}
     raw: dict                  # the full YAML dict, for downstream needs
+    case: str = "any"          # "any" | "upper" - presentation normalisation
 
 
 def _compile_labels(labels: Sequence[str]) -> Optional[re.Pattern]:
@@ -151,6 +152,7 @@ def load_schema(path: Path = SCHEMA_PATH) -> Dict[str, FieldSpec]:
                 occurrence="any",
                 wrapped_value=False,
                 unlabeled_fallback=None,
+                case="any",
                 raw=body,
             )
             continue
@@ -167,6 +169,7 @@ def load_schema(path: Path = SCHEMA_PATH) -> Dict[str, FieldSpec]:
             occurrence=str(body.get("occurrence", "any")),
             wrapped_value=bool(body.get("wrapped_value", False)),
             unlabeled_fallback=body.get("unlabeled_fallback"),
+            case=str(body.get("case", "any")),
             raw=body,
         )
     return specs
@@ -384,6 +387,7 @@ class Candidate:
     bbox: tuple         # bbox of the source line
     line_index: int     # reading-order position
     match_kind: str     # "label_same_line" | "label_right_neighbor" | "unlabeled_fallback"
+    applied_rate: bool = False   # see _row_has_figure / _pick_best
 
 
 # Free-standing Vietnamese verbose date phrase, used when an invoice prints
@@ -477,12 +481,130 @@ def _value_below(line, text_lines: Sequence, line_h: float):
         d = _mid_y(other.bbox) - y
         if d <= line_h * 0.5 or d > line_h * 3.2:
             continue
-        if _x_overlap_ratio(line.bbox, other.bbox) < 0.5:
+        # A short figure centred under a wider caption ("10%" under "Thue
+        # suat": 92 px inside 199 px, ratio 0.46) failed the old
+        # overlap-relative-to-label test and the rate was thrown away. Testing
+        # the figure's CENTRE keeps that case without also accepting a wide
+        # figure from the adjacent column, which is what a plain
+        # narrower-box ratio did: "Tong tien thue" bound its neighbour's
+        # subtotal (850.000 instead of 68.000) under that rule.
+        # Only a figure can be the value. Without this the widened accept test
+        # let a closer CAPTION line through, and the value-pattern filter then
+        # discarded it -- so the field came back None while the real figure sat
+        # two rows further down.
+        if not any(ch.isdigit() for ch in other.text):
+            continue
+        cx = (other.bbox[0] + other.bbox[2]) / 2
+        centre_inside = line.bbox[0] <= cx <= line.bbox[2]
+        if not centre_inside and _x_overlap_ratio(line.bbox, other.bbox) < 0.5:
             continue
         key = (abs(d), other.bbox[1], other.bbox[0])
         if best is None or key < best[0]:
             best = (key, other)
     return best[1] if best else None
+
+
+# A printed amount on these forms always carries at least four digits: the
+# smallest realistic VND figure is 1.000 dong. The threshold separates a
+# figure from a stray glyph, which matters because FAST and MISA both print
+# 34 x 37 px vertical strips in the right margin ("2", "E") that sit NEARER
+# to a totals caption than the real figure does.
+_MIN_FIGURE_DIGITS = 4
+
+
+def _is_figure(text: str) -> bool:
+    """Does this line carry a printed amount rather than a stray glyph?"""
+    return sum(ch.isdigit() for ch in text) >= _MIN_FIGURE_DIGITS
+
+
+def _column_band(label_line, neighbour, text_lines: Sequence, line_h: float):
+    """x-band of the totals-matrix column headed by label_line, or None.
+
+    A multi-rate totals block prints its column captions on ONE row and
+    the figures several rows BELOW, right-aligned inside each column.
+    1C26TAD is the shape that exposed this:
+
+        mid-y 1383   "Thành tiền trước thuế GTGT"  "Tiền thuế GTGT"
+                     "Cộng tiền thanh toán"
+        mid-y 1682                         3.972.222   317.778   4.290.000
+
+    Neither existing rule can cross that gap. The 14 px right-neighbour
+    test only reaches the NEXT caption (which the digit gate then rejects),
+    and _value_below stops at 3.2 line heights while the figure sits 5
+    rows down. Its x-overlap test fails as well for the middle column:
+    "Tiền thuế GTGT" ends at x 1485 and its figure starts at 1472, 13 px
+    of overlap out of a 137 px box.
+
+    Adjacent caption cells on one baseline therefore delimit the columns.
+    The band starts at this caption own x0, not its x1, because a wide
+    caption overhangs its figure (column 1 is [685, 1119] while the figure
+    is [986, 1131]), and it ends at the next caption x0.
+
+    Returns None unless the baseline really is a caption row, so an
+    ordinary "Caption: value" line keeps the old binding.
+    """
+    if neighbour is not None and _is_figure(neighbour.text):
+        return None            # that neighbour is the value itself
+    y = _mid_y(label_line.bbox)
+    captions = 0
+    right_edges = []
+    for other in text_lines:
+        if other is label_line:
+            continue
+        if abs(_mid_y(other.bbox) - y) >= 14:
+            continue
+        if any(ch.isdigit() for ch in other.text):
+            continue            # a figure on this row, not a caption
+        captions += 1
+        if other.bbox[0] > label_line.bbox[0]:
+            right_edges.append(other.bbox[0])
+    if captions == 0:
+        return None
+    return (label_line.bbox[0], min(right_edges) if right_edges else float("inf"))
+
+
+def _value_in_band(label_line, band, text_lines: Sequence, line_h: float):
+    """Nearest printed amount below label_line that sits inside band.
+
+    Half the figure own width must fall inside the band, which keeps a
+    neighbouring column amount out without needing column coordinates.
+    """
+    best = None
+    y1 = label_line.bbox[3]
+    for other in text_lines:
+        if other is label_line or other.bbox[1] < y1:
+            continue
+        width = other.bbox[2] - other.bbox[0]
+        if width <= 0 or not _is_figure(other.text):
+            continue
+        inside = min(band[1], other.bbox[2]) - max(band[0], other.bbox[0])
+        if inside < 0.5 * width:
+            continue
+        gap = other.bbox[1] - y1
+        if gap > line_h * 12:
+            continue
+        key = (gap, other.bbox[1], other.bbox[0])
+        if best is None or key < best[0]:
+            best = (key, other)
+    return best[1] if best else None
+
+
+def _row_has_figure(line, text_lines: Sequence) -> bool:
+    """Is an amount printed on this line baseline, to its right?
+
+    In a multi-rate totals matrix EVERY rate row is printed but only the
+    rows actually applied to the invoice carry amounts. That is what makes
+    the applied rate identifiable without assuming a rate value.
+    """
+    y = _mid_y(line.bbox)
+    for other in text_lines:
+        if other is line or other.bbox[0] <= line.bbox[2]:
+            continue
+        if abs(_mid_y(other.bbox) - y) >= 14:
+            continue
+        if _is_figure(other.text):
+            return True
+    return False
 
 
 def _wrapped_below(value_bbox, value_line, text_lines, line_h, *, max_lines: int = 2):
@@ -566,6 +688,9 @@ def _find_candidates(
     line_h = _median_line_height(text_lines)
     for pos, line, clean in cleaned_lines:
         m = _search_label(spec, clean)
+        if m is not None and _dominated_by_longer_label(clean, m):
+            # A longer caption owns this span; see the helper.
+            m = None
         label_line = line
         label_text = clean
         merged = False
@@ -589,13 +714,55 @@ def _find_candidates(
         if label_text[:m.start()].rstrip().lower().endswith("mẫu"):
             continue
         # 1) same-line tail after the label
-        tail = label_text[m.end():].strip(" :|.-")
+        #
+        # A label can match INSIDE a longer caption. FAST prints the buyer
+        # caption as "Họ tên người mua hàng:", and the schema label
+        # "tên người mua" stops eight characters early, so "hàng:" was
+        # read as the value: the buyer name came out as "hàng" and, sorting
+        # by y, outranked the real "Tên đơn vị: Đinh Thị Thu Hiền" on the next
+        # line. The class is not test-only. Every FAST invoice also
+        # prints "Ngày bảng kê:", where the "ngày" label leaves "g kê" as a
+        # live candidate date on all six dev files; it only loses the pick
+        # there because a better candidate outranks it.
+        #
+        # The caption’s own colon marks where the caption ends, so what
+        # follows it is the value and what precedes it is caption the label
+        # never reached. One guard, measured rather than assumed: a remnant
+        # that carries a digit is not caption text but a value that happens
+        # to be followed by a colon, and splitting there would throw the
+        # value away. "Thuế suất 8%:" is a rate cell in the line-items
+        # header (the rate must survive), and the C26TAA footer remnant
+        # "0101360697 - ĐT 1900 545414 - http:" ends in a URL colon. Both
+        # stay on the old path.
+        tail_text = label_text[m.end():]
+        colon = tail_text.find(":")
+        if colon != -1 and not any(ch.isdigit() for ch in tail_text[:colon]):
+            tail_text = tail_text[colon + 1:]
+        tail = tail_text.strip(" :|.-")
         candidate: Optional[Candidate] = None
+        # A numeric field must bind digits. When the caption is a wrapped
+        # table-cell header the remainder of the line is the tail of the caption
+        # itself ("Tong tien thanh" leaves "thanh"), and taking it suppressed the
+        # real figure that the right-neighbour rule below would have found --
+        # tong_tien_thanh_toan came out None on the company template for exactly
+        # this reason. The value-pattern filter runs too late to help: by then
+        # the good candidate was never created.
+        if tail and spec.type in ("decimal", "percentage") and not any(
+            ch.isdigit() for ch in tail
+        ):
+            tail = ""
         if tail:
             candidate = Candidate(
                 text=tail, bbox=label_line.bbox,
                 line_index=position[id(label_line)],
                 match_kind="label_same_line",
+                # A rate printed on a row that carries amounts is the rate
+                # actually applied to this invoice; the other rows are the
+                # empty template rows of a multi-rate matrix.
+                applied_rate=(
+                    spec.type == "percentage"
+                    and _row_has_figure(label_line, text_lines)
+                ),
             )
         else:
             # 2a) A label that needed two stacked lines to match is a wrapped
@@ -619,13 +786,75 @@ def _find_candidates(
             for other in text_lines:
                 if other is label_line:
                     continue
+                # The neighbour must be ONE line of text.
+                #
+                # FAST templates carry a tall, narrow strip in the right margin
+                # (34 x 166-338 px) whose mid-y happens to sit within 14 px of
+                # the "Ho ten nguoi mua:" caption row, so it was bound as that
+                # caption's value and the buyer name came back as '2' or 'E' on
+                # 8 of 11 invoices. Candidate order is by the VALUE box's y0, so
+                # a strip starting above the caption also outranked the correct
+                # same-line value.
+                #
+                # Height is the discriminator, NOT distance: legitimate
+                # right-neighbour values sit 577-815 px away on these forms
+                # (totals and MST columns), while every real value box is
+                # 34-47 px tall against a 43 px median line height. A distance
+                # cap tight enough to reject a 1653 px strip would sever the
+                # totals bindings, so none is applied.
+                if (other.bbox[3] - other.bbox[1]) > 2.0 * line_h:
+                    continue
                 oy_mid = (other.bbox[1] + other.bbox[3]) / 2
                 if other.bbox[0] > label_line.bbox[2] and abs(oy_mid - y_mid) < 14:
+                    # Same rule as the same-line tail: for a figure field the
+                    # neighbour must BE a figure. "Thuế suất" sits left of the
+                    # next caption ("Tổng tiền chưa thuế"), and binding that
+                    # caption both returned a caption as a rate and prevented
+                    # rule 3 (_value_below) from ever running.
+                    if spec.type in ("decimal", "percentage") and not any(
+                        ch.isdigit() for ch in other.text
+                    ):
+                        continue
                     key = (other.bbox[0] - label_line.bbox[2], other.bbox[1], other.bbox[0])
                     if best is None or key < best:
                         best = key
                         best_line = other
-            if best_line is not None:
+            # 2b) totals-matrix column: this caption heads a column whose
+            # figures print several rows below it. See _column_band.
+            if spec.type == "decimal":
+                band = _column_band(label_line, best_line, text_lines, line_h)
+                if band is not None:
+                    column = _value_in_band(label_line, band, text_lines, line_h)
+                    if column is not None:
+                        candidate = Candidate(
+                            text=_strip_bilingual(column.text).strip(),
+                            bbox=column.bbox,
+                            line_index=position[id(column)],
+                            match_kind="label_column_below",
+                        )
+            # Two totals structures can print on one page: a left summary
+            # table and a right-hand label/amount matrix. The matrix figure sits
+            # on the caption's baseline, so the right-neighbour rule wins by
+            # default and returns the OTHER structure's amount. When a figure
+            # printed under the caption has its centre inside the caption, that
+            # figure is the cell's own value and outranks the neighbour.
+            if (
+                candidate is None
+                and best_line is not None
+                and spec.type in ("decimal", "percentage")
+            ):
+                below = _value_below(label_line, text_lines, line_h)
+                if below is not None:
+                    bcx = (below.bbox[0] + below.bbox[2]) / 2
+                    if label_line.bbox[0] <= bcx <= label_line.bbox[2]:
+                        candidate = Candidate(
+                            text=_strip_bilingual(below.text).strip(),
+                            bbox=below.bbox,
+                            line_index=position[id(below)],
+                            match_kind="label_below_contained",
+                        )
+                        best_line = None
+            if candidate is None and best_line is not None:
                 neighbor = best_line
                 value_text = _strip_bilingual(neighbor.text).strip()
                 if spec.wrapped_value:
@@ -668,6 +897,51 @@ def _find_candidates(
     return candidates
 
 
+_ALL_FOLDED_LABELS: Optional[List] = None
+
+
+def _all_folded_label_regexes() -> List:
+    """Every field folded label regex, compiled once."""
+    global _ALL_FOLDED_LABELS
+    if _ALL_FOLDED_LABELS is None:
+        _ALL_FOLDED_LABELS = [
+            s.label_regex_folded for s in _schema().values()
+            if s.label_regex_folded is not None
+        ]
+    return _ALL_FOLDED_LABELS
+
+
+def _dominated_by_longer_label(text: str, m) -> bool:
+    """Does a LONGER schema label cover this match entirely?
+
+    Captions nest. On THU HIEN TB the buyer block prints
+
+        Ten nguoi mua: Dinh Thi Thu Hien        <- buyer ORGANISATION
+        Ho ten nguoi mua: C Hien 0967118539     <- the individual
+
+    and the bare label "nguoi mua" (ten_nguoi_mua) matches INSIDE the
+    first caption, so the company name was returned as the buyer person.
+    Longest-match-wins settles it: "ten nguoi mua" owns line 1 and
+    "ho ten nguoi mua" owns line 2, so neither field steals the other.
+    The caption-colon rule already killed the 1C26TAD fragment from the
+    other side, where the stray text was on the RIGHT of the caption.
+
+    Offsets are compared on folded text because folding preserves length
+    for Vietnamese (see _compile_labels_folded).
+    """
+    folded = _normalize_accent_insensitive(text)
+    if len(folded) != len(text):
+        return False
+    start, end = m.start(), m.end()
+    span = end - start
+    for rx in _all_folded_label_regexes():
+        for other in rx.finditer(folded):
+            if (other.start() <= start and other.end() >= end
+                    and (other.end() - other.start()) > span):
+                return True
+    return False
+
+
 def _filter_by_value_pattern(
     candidates: List[Candidate], spec: FieldSpec,
 ) -> List[Candidate]:
@@ -692,6 +966,9 @@ def _filter_by_value_pattern(
                 bbox=c.bbox,
                 line_index=c.line_index,
                 match_kind=c.match_kind,
+                # Rebuilding must not lose the applied-rate flag: dropping it
+                # here is why the rate preference silently did nothing.
+                applied_rate=c.applied_rate,
             ))
     return out
 
@@ -703,6 +980,15 @@ def _pick_best(
 ) -> Optional[str]:
     if not candidates:
         return None
+    # A multi-rate totals matrix prints every rate row and leaves the
+    # unapplied ones empty. When exactly one candidate sits on a row that
+    # carries amounts, that row is the rate this invoice was taxed at;
+    # the reading-order default would otherwise take the first printed
+    # row (0% on 1C26TAD) purely because it comes first on the page.
+    if spec.type == "percentage":
+        applied = [c for c in candidates if c.applied_rate]
+        if len(applied) == 1:
+            return applied[0].text
     # occurrence: first|second exists to tell the seller block from the
     # buyer block when both live in one flat candidate list (both print
     # a "Ma so thue" and a "Dia chi"). Once the region gate has already
@@ -738,6 +1024,13 @@ def _coerce_value(text: Optional[str], spec: FieldSpec) -> Any:
         return _parse_percentage(text)
     if spec.type == "date_phrase":
         return _normalize_date_phrase(text)
+    if spec.case == "upper":
+        # The seller name is printed in capitals on every TT78 form, but
+        # VietOCR returns scrambled case on all-caps text and fails the
+        # exact comparison on 10 of 11 invoices although the letters are
+        # right. Casing carries no meaning for a company name, so the
+        # canonical form is declared here rather than guessed per file.
+        return text.strip().upper()
     # str / hash / etc.: return cleaned text
     return text.strip()
 
@@ -889,6 +1182,16 @@ def extract(
             cands = _filter_by_value_pattern(
                 _find_candidates(text_lines, spec), spec,
             )
+            if regions is not None:
+                # The retry exists for a leak ACROSS a block boundary (a line
+                # that straddles the buyer boundary), not for the signature
+                # block at the foot of the page. Without this, a field whose
+                # own block is empty binds the signature caption itself:
+                # "Người mua hàng" took "Người bán hàng" as its value on 9 of
+                # 11 invoices, and validators.field:not_caption fired on
+                # exactly that string.
+                cands = [c for c in cands
+                         if regions.region_of(c.bbox) != "footer"]
         elif excluded:
             region_excluded[name] = excluded[:4]
         # date_phrase fields can self-anchor on a free-standing "Ngày X

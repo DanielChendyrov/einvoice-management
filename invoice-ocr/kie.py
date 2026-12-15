@@ -185,16 +185,78 @@ def _find_anchor_value(
 _VN_NUMBER_RE = re.compile(r"[-+]?\d{1,3}(?:[.\s,]\d{3})*(?:[.,]\d+)?")
 
 
-def _to_decimal(s: Optional[str]):
+# Decimal-convention evidence, used by _number_convention below.
+# 138.888,889 - both separators, comma last: only possible when "," IS the
+# decimal separator, so this is decisive regardless of how many digits the
+# decimal part has.
+_COMMA_DECIMAL_EVIDENCE = re.compile(r"\d{1,3}(?:\.\d{3})+,\d{1,3}(?!\d)")
+# A comma followed by 1-2 digits cannot be a thousands group (those are
+# always 3 digits), so it is decisive the other way.
+_SHORT_COMMA_TAIL = re.compile(r"\d,\d{1,2}(?!\d)")
+# Same argument for a dot. A VND amount never ends in 1-2 digits after a
+# dot, and "138.888" does not match because 3 digits follow.
+_SHORT_DOT_TAIL = re.compile(r"\d\.\d{1,2}(?!\d)")
+
+
+def _number_convention(*cells: Optional[str]) -> Optional[str]:
+    """Read the decimal convention off a line-item ROW, not off one cell.
+
+    1C26TAD prints the row 28,600 | 138.888,889 | 3.972.222. The positional
+    heuristic in _to_decimal treats a 3-digit comma tail as thousands, so
+    "28,600" became 28600 and quantity x price missed the printed amount by
+    a factor of 1000 - a validator FALSE POSITIVE, not a document error.
+
+    The row itself settles the ambiguity: "138.888,889" carries both
+    separators with the comma last, which only makes sense if "," is the
+    decimal separator. A printer does not switch notation between two
+    columns of the same table, so the convention detected here is applied
+    to every cell of the row. Returns None when the row carries no
+    evidence, in which case the legacy positional heuristic still runs -
+    that keeps "1,500" (a plain VND quantity) reading as 1500.
+    """
+    texts = [c for c in cells if c]
+    if not texts:
+        return None
+    joined = " ".join(texts)
+    if _COMMA_DECIMAL_EVIDENCE.search(joined) or _SHORT_COMMA_TAIL.search(joined):
+        return "comma_decimal"
+    if _SHORT_DOT_TAIL.search(joined):
+        return "dot_decimal"
+    return None
+
+
+def _to_decimal(s: Optional[str], convention: Optional[str] = None):
+    """Parse one numeric cell of the line-item table.
+
+    `convention` is what _number_convention detected for the row:
+    "comma_decimal" ("." groups thousands, "," is decimal - the TT78
+    convention), "dot_decimal" (en-US), or None for the legacy positional
+    heuristic. The totals anchor path (ANCHORS_TOTAL / SUBTOTAL /
+    VAT_AMOUNT) calls this with no convention and is unchanged.
+    """
     if not s:
         return None
     m = _VN_NUMBER_RE.search(s)
     if not m:
         return None
     raw = m.group(0).strip()
-    # Vietnamese convention: "." thousands separator, "," decimal.
-    # If both appear, last separator is decimal.
-    if "," in raw and "." in raw:
+    if convention == "comma_decimal":
+        # Two or more comma groups cannot be a decimal: they are thousands.
+        if re.fullmatch(r"[-+]?\d{1,3}(?:,\d{3}){2,}", raw):
+            raw = raw.replace(",", "")
+        else:
+            raw = raw.replace(".", "").replace(",", ".")
+    elif convention == "dot_decimal":
+        # A purely dot-grouped token is thousands formatting even inside an
+        # otherwise en-US row (a Vietnamese-formatted amount cell can sit in
+        # the same row); "2.50" does not match, so cents still parse.
+        if re.fullmatch(r"[-+]?\d{1,3}(?:\.\d{3})+", raw):
+            raw = raw.replace(".", "")
+        else:
+            raw = raw.replace(",", "")
+    elif "," in raw and "." in raw:
+        # Vietnamese convention: "." thousands separator, "," decimal.
+        # If both appear, last separator is decimal.
         if raw.rfind(",") > raw.rfind("."):
             raw = raw.replace(".", "").replace(",", ".")
         else:
@@ -755,13 +817,20 @@ def _extract_line_items_from_text(text_lines: List[TextLine]) -> List[OcrLineIte
         if ten_extra:
             ten = f"{ten} {ten_extra}".strip() if ten else ten_extra
 
+        # The row's own cells declare the decimal convention; one
+        # convention then applies to all three numeric columns.
+        row_convention = _number_convention(
+            bucket_text.get("so_luong"),
+            bucket_text.get("don_gia"),
+            bucket_text.get("thanh_tien"),
+        )
         item = OcrLineItem(
             stt=stt,
             ten_hang_hoa=ten,
             don_vi_tinh=bucket_text.get("don_vi_tinh"),
-            so_luong=_to_decimal(bucket_text.get("so_luong")),
-            don_gia=_to_decimal(bucket_text.get("don_gia")),
-            thanh_tien=_to_decimal(bucket_text.get("thanh_tien")),
+            so_luong=_to_decimal(bucket_text.get("so_luong"), row_convention),
+            don_gia=_to_decimal(bucket_text.get("don_gia"), row_convention),
+            thanh_tien=_to_decimal(bucket_text.get("thanh_tien"), row_convention),
         )
         # Only emit rows that look like real items: must have at least a
         # name OR a price, otherwise it's probably noise.
@@ -879,13 +948,20 @@ def _extract_line_items_with_grid(
         if ten_extra:
             ten = f"{ten} {ten_extra}".strip() if ten else ten_extra
 
+        # The row's own cells declare the decimal convention; one
+        # convention then applies to all three numeric columns.
+        row_convention = _number_convention(
+            bucket_text.get("so_luong"),
+            bucket_text.get("don_gia"),
+            bucket_text.get("thanh_tien"),
+        )
         item = OcrLineItem(
             stt=stt,
             ten_hang_hoa=ten,
             don_vi_tinh=bucket_text.get("don_vi_tinh"),
-            so_luong=_to_decimal(bucket_text.get("so_luong")),
-            don_gia=_to_decimal(bucket_text.get("don_gia")),
-            thanh_tien=_to_decimal(bucket_text.get("thanh_tien")),
+            so_luong=_to_decimal(bucket_text.get("so_luong"), row_convention),
+            don_gia=_to_decimal(bucket_text.get("don_gia"), row_convention),
+            thanh_tien=_to_decimal(bucket_text.get("thanh_tien"), row_convention),
         )
         if _is_meaningful_item(item):
             items.append(item)

@@ -19,7 +19,7 @@ import json
 import os
 import re
 import sys
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -47,10 +47,44 @@ def deep_text(el, tag, default=None):
 
 
 def money(v):
+    """Canonical VND amount from an XML decimal string.
+
+    Providers write amounts as plain decimals with varying precision:
+    "106160000", "787037.0", "1000000.000000". The previous rule stripped every
+    non-digit, which multiplied any amount carrying decimal places by a power of
+    ten: 787037.0 -> 7870370, and 1000000.000000 -> 1000000000000. Measured
+    2026-12-14: 242 of the 295 company XMLs had at least one totals field
+    mislabelled this way (tong_tien_chua_thue 201, tien_thue_gtgt 237,
+    tong_tien_thanh_toan 202, tong_tien_chiet_khau 129). Those labels then read
+    as extraction failures, which is what the first render-arm measurement was
+    actually scoring.
+
+    Integral amounts return as digits. A genuine fraction keeps Vietnamese
+    grouping ("787.037,04") because eval_harness._as_number parses that form and
+    would read a bare "787037.04" as a thousands separator.
+    """
     if v is None:
         return None
-    d = re.sub(r"[^0-9]", "", v)
-    return d or None
+    s = v.strip().replace(",", "")
+    if not s:
+        return None
+    try:
+        d = Decimal(s)
+    except InvalidOperation:
+        digits = re.sub(r"[^0-9]", "", s)
+        return digits or None
+    if d == d.to_integral_value():
+        return str(int(d))
+    whole, _, frac = format(d.normalize(), "f").partition(".")
+    sign = ""
+    if whole.startswith("-"):
+        sign, whole = "-", whole[1:]
+    groups = []
+    while len(whole) > 3:
+        groups.insert(0, whole[-3:])
+        whole = whole[:-3]
+    groups.insert(0, whole)
+    return sign + ".".join(groups) + "," + frac
 
 
 def date_vn(v):

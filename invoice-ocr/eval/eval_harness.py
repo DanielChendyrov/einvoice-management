@@ -88,6 +88,15 @@ def _as_number(s: str) -> Optional[str]:
 
     Strips thousand separators and resolves the VN/EN decimal ambiguity, so
     "8.000.000" and "8000000" compare equal. Formatting is not a field error.
+
+    A separator is read as thousands grouping only when the shape is that of
+    "8.000.000": every group after it holds exactly three digits and the
+    leading group holds at most three. Otherwise the last separator is a
+    decimal point. The previous rule stripped every dot, so any XML decimal
+    folded to a power of ten — "200.0" became 2000 and "100000.000000" became
+    1e11. Qty/price fields are scored through this function, so the defect
+    would have mis-scored every fractional value as well as every integral one
+    written with a trailing ".0".
     """
     if not re.fullmatch(r"[-+]?\d{1,3}(?:[.,\s]?\d{3})*(?:[.,]\d+)?", s):
         return None
@@ -97,11 +106,16 @@ def _as_number(s: str) -> Optional[str]:
             cleaned = cleaned.replace(".", "").replace(",", ".")
         else:
             cleaned = cleaned.replace(",", "")
-    elif "," in cleaned:
-        head, _, tail = cleaned.rpartition(",")
-        cleaned = head.replace(",", "") + ("." + tail if len(tail) != 3 else tail)
     else:
-        cleaned = cleaned.replace(".", "")
+        sep = "," if "," in cleaned else ("." if "." in cleaned else None)
+        if sep is not None:
+            parts = cleaned.split(sep)
+            grouped = (len(parts[0].lstrip("+-")) <= 3
+                       and all(len(p) == 3 for p in parts[1:]))
+            if grouped:
+                cleaned = "".join(parts)
+            else:
+                cleaned = ".".join(parts[:-1]).replace(sep, "") + "." + parts[-1]
     try:
         return _fmt_number(float(cleaned))
     except ValueError:
@@ -264,9 +278,18 @@ class EvalPair:
         return self.label.get("ground_truth") or {}
 
 
-def _discover(folder: Path) -> list[EvalPair]:
+def _discover(folder: Path, recursive: bool = False) -> list[EvalPair]:
     pairs: list[EvalPair] = []
-    for p in sorted(folder.iterdir()):
+    # A corpus may be stored as one flat folder (samples/real_invoices) or, like
+    # data/hddt_render, split into incoming/ and outgoing/. Work and archive
+    # directories (`_probe`, `_archive_pred_*`) are always skipped: they either
+    # duplicate scored files or hold superseded predictions.
+    walker = sorted(folder.rglob("*")) if recursive else sorted(folder.iterdir())
+    for p in walker:
+        if not p.is_file():
+            continue
+        if recursive and any(part.startswith(("_", ".")) for part in p.relative_to(folder).parts):
+            continue
         if p.suffix.lower() not in INVOICE_EXTENSIONS:
             continue
         pred = p.with_suffix(p.suffix + ".predicted.json")
@@ -445,6 +468,8 @@ def _print_misses(scores: dict[str, FieldScore], limit: int = 10) -> None:
 def main(argv: Optional[list[str]] = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("folder", type=Path, help="Folder of invoices with paired .predicted.json + .label.json")
+    p.add_argument("--recursive", action="store_true",
+                   help="also walk incoming/outgoing subfolders; skip _-prefixed work dirs")
     p.add_argument("--include-misses", action="store_true")
     p.add_argument("--by-provider", action="store_true")
     p.add_argument("--split", default="all", choices=("all", "dev", "test"),
@@ -456,7 +481,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"ERROR: {folder} is not a directory", file=sys.stderr)
         return 2
 
-    pairs = _discover(folder)
+    pairs = _discover(folder, recursive=args.recursive)
     if not pairs:
         print("No labelled invoices found. Run make_labels.py first and "
               "hand-correct the .label.json files.", file=sys.stderr)

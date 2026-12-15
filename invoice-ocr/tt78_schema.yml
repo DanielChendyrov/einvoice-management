@@ -180,6 +180,7 @@ fields:
     canonical_name: "Tên người bán"
     field_path:     "nguoi_ban.ten"
     type:           "str"
+    case:           "upper"
     region:         "seller_block"
     required:       true
     labels:

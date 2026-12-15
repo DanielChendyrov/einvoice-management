@@ -32,6 +32,7 @@ os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 import torch  # noqa: F401  # MUST precede any paddle import in this process
 
 import json
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -40,7 +41,93 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from schema import OcrInvoiceData, OcrResult
+from schema import OcrBuyerData, OcrInvoiceData, OcrResult, OcrSellerData
+
+
+# --------------------------------------------------------------------------
+# Model weights and the offline guarantee
+# --------------------------------------------------------------------------
+# The system is described as fully local: at inference time no component
+# reaches the Internet. That is enforced here. The open-source weights are
+# downloaded ONCE at install time into the user's caches (~/.cache/huggingface,
+# ~/.paddleocr, ~/.cache/vietocr); afterwards every loader is pinned to those
+# local files.
+#
+#   INVOICE_OCR_ALLOW_DOWNLOAD=1   first-time setup: let the loaders fetch the
+#                                  weights, then cache them locally.
+#   (default)                      offline: a missing weight raises a
+#                                  FileNotFoundError naming the cache path,
+#                                  instead of silently downloading.
+#
+# The VietOCR config is vendored in configs/vietocr_vgg_transformer.yml because
+# vietocr.tool.config.Cfg.load_config_from_name() fetches it from vocr.vn over
+# HTTP on every process start - an Internet call even when every weight was
+# already on disk.
+
+VIETOCR_CONFIG_PATH = (
+    Path(__file__).resolve().parent / "configs" / "vietocr_vgg_transformer.yml"
+)
+VIETOCR_WEIGHTS_URL = "https://vocr.vn/data/vietocr/vgg_transformer.pth"
+VIETOCR_WEIGHTS_CACHE = Path.home() / ".cache" / "vietocr" / "vgg_transformer.pth"
+
+
+def _model_download_allowed() -> bool:
+    """Read the flag at call time so a setup run can toggle it per process."""
+    return os.environ.get("INVOICE_OCR_ALLOW_DOWNLOAD", "") == "1"
+
+
+def _local_vietocr_weights() -> Path:
+    """Resolve the VietOCR weights to a local file, or download during setup."""
+    env = os.environ.get("INVOICE_OCR_VIETOCR_WEIGHTS")
+    candidates: List[Path] = [Path(env)] if env else []
+    candidates += [
+        VIETOCR_WEIGHTS_CACHE,
+        Path(tempfile.gettempdir()) / "vgg_transformer.pth",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    if not _model_download_allowed():
+        raise FileNotFoundError(
+            "VietOCR weights not cached: expected %s. Run once with "
+            "INVOICE_OCR_ALLOW_DOWNLOAD=1 to download them." % VIETOCR_WEIGHTS_CACHE
+        )
+    import urllib.request
+    VIETOCR_WEIGHTS_CACHE.parent.mkdir(parents=True, exist_ok=True)
+    urllib.request.urlretrieve(VIETOCR_WEIGHTS_URL, str(VIETOCR_WEIGHTS_CACHE))
+    return VIETOCR_WEIGHTS_CACHE
+
+
+def _paddle_offline_guard() -> None:
+    """Make paddleocr's maybe_download refuse to fetch when offline.
+
+    PaddleOCR/PPStructure call maybe_download(model_dir, url) while building.
+    It is a no-op when the model files are already on disk and downloads them
+    otherwise. Wrapping it turns "a fresh machine silently reaches the
+    Internet on first run" into a clear error naming the missing directory.
+    """
+    import paddleocr.paddleocr as po
+
+    if getattr(po.maybe_download, "_offline_guard", False):
+        return
+    original = po.maybe_download
+
+    def guarded(model_dir, url):
+        required = (
+            os.path.join(model_dir, "inference.pdiparams"),
+            os.path.join(model_dir, "inference.pdmodel"),
+        )
+        if all(os.path.exists(p) for p in required):
+            return original(model_dir, url)  # cached: downloads nothing
+        if _model_download_allowed():
+            return original(model_dir, url)
+        raise FileNotFoundError(
+            "PaddleOCR weights not cached at %s. Run once with "
+            "INVOICE_OCR_ALLOW_DOWNLOAD=1 to download them." % model_dir
+        )
+
+    guarded._offline_guard = True
+    po.maybe_download = guarded
 
 
 # --------------------------------------------------------------------------
@@ -79,10 +166,11 @@ class StageDebug:
 # Input loader — image (jpg/png/...) or PDF (first or all pages)
 # --------------------------------------------------------------------------
 
-def _load_image_or_pdf(path: Path, pdf_scale: float = 3.5) -> List[np.ndarray]:
+def _load_image_or_pdf(path: Path, pdf_scale: float = 4.5) -> List[np.ndarray]:
     """Return list of BGR ndarrays. PDFs render each page; images return [img].
 
-    `pdf_scale` controls render DPI: 1.0 = 72 DPI, 3.5 ≈ 250 DPI.
+    `pdf_scale` controls render DPI: 1.0 = 72 DPI, 3.5 ≈ 250 DPI,
+    4.5 ≈ 320 DPI.
 
     The 2.5 default we used before (180 DPI) was below VietOCR's
     recognition sweet spot for Vietnamese diacritics on body text. At
@@ -92,6 +180,15 @@ def _load_image_or_pdf(path: Path, pdf_scale: float = 3.5) -> List[np.ndarray]:
     px tall, which materially improves diacritic recognition AND widens
     inter-column pixel gaps, reducing the center-x column-bucketing
     ambiguity that's been causing cell misassignment.
+
+    320 DPI (4.5) measured on the 11-invoice corpus, 2026-12-14: exact
+    agreement with the label files 86.0% -> 91.6% and lenient 97.8% -> 98.3%
+    against 250 DPI. It recovers the diacritics that 250 DPI still loses
+    ("PHẦN" -> "PHẦN", "Tăng 4" -> "Tầng 4", "NGHIÊP" -> "NGHIỆP") and
+    costs ~1.15x the runtime of 250 DPI (499 s for the corpus). It does NOT
+    recover "chẵn", the single glyph that dominates the remaining exact-view
+    misses, and it introduced one regression of its own (KH1166229 amount in
+    words gained a stray "nghiệp"). Neither is fixable in extraction.
 
     The cost is ~2× memory and ~1.5× OCR runtime per page. For first-pass
     extraction on a few-dozen-invoice corpus the trade-off is correct;
@@ -413,12 +510,24 @@ class TableDetector:
             TableTransformerForObjectDetection,
         )
         self._torch = torch
-        self._processor = DetrImageProcessor.from_pretrained(
-            "microsoft/table-transformer-detection"
-        )
-        self._model = TableTransformerForObjectDetection.from_pretrained(
-            "microsoft/table-transformer-detection"
-        )
+        local_only = not _model_download_allowed()
+        try:
+            self._processor = DetrImageProcessor.from_pretrained(
+                "microsoft/table-transformer-detection",
+                local_files_only=local_only,
+            )
+            self._model = TableTransformerForObjectDetection.from_pretrained(
+                "microsoft/table-transformer-detection",
+                local_files_only=local_only,
+            )
+        except Exception as exc:
+            if local_only:
+                raise FileNotFoundError(
+                    "TableTransformer weights not in the local HuggingFace "
+                    "cache (microsoft/table-transformer-detection). Run once "
+                    "with INVOICE_OCR_ALLOW_DOWNLOAD=1 to download them."
+                ) from exc
+            raise
         self._model.eval()
 
     def detect(self, img_bgr: np.ndarray, threshold: float = 0.7) -> List[BBox]:
@@ -456,6 +565,7 @@ class VietnameseOCR:
 
     def _load(self) -> None:
         if self._det is None:
+            _paddle_offline_guard()
             from paddleocr import PaddleOCR
             self._det = PaddleOCR(
                 use_angle_cls=False, lang="en",
@@ -464,7 +574,17 @@ class VietnameseOCR:
         if self._rec is None:
             from vietocr.tool.config import Cfg
             from vietocr.tool.predictor import Predictor
-            cfg = Cfg.load_config_from_name("vgg_transformer")
+            if not VIETOCR_CONFIG_PATH.is_file():
+                raise FileNotFoundError(
+                    "VietOCR config not found at %s" % VIETOCR_CONFIG_PATH
+                )
+            # load_config_from_file: no HTTP. The upstream
+            # Cfg.load_config_from_name() fetched the YAML from vocr.vn on
+            # every process start.
+            cfg = Cfg.load_config_from_file(str(VIETOCR_CONFIG_PATH))
+            # Point Predictor at the cached weights file rather than the URL
+            # baked into the vendored config.
+            cfg["weights"] = str(_local_vietocr_weights())
             cfg["cnn"]["pretrained"] = False
             cfg["device"] = "cpu"  # bump to "cuda:0" on GPU
             cfg["predictor"]["beamsearch"] = False
@@ -510,6 +630,7 @@ class TableStructureRecognizer:
     def _load(self) -> None:
         if self._engine is not None:
             return
+        _paddle_offline_guard()
         from paddleocr import PPStructure
         self._engine = PPStructure(
             layout=False, table=True, ocr=False,
@@ -649,6 +770,81 @@ def assemble_cells(cells: List[TableCell], lines: List[TextLine]) -> List[TableC
 
 
 # --------------------------------------------------------------------------
+# Multi-page merge
+# --------------------------------------------------------------------------
+
+_MERGE_SCALARS = (
+    "ky_hieu_hoa_don", "so_hoa_don", "ngay_lap", "hinh_thuc_thanh_toan",
+    "tong_tien_chua_thue", "thue_suat", "tien_thue_gtgt",
+    "tong_tien_thanh_toan", "so_tien_bang_chu",
+)
+_PARTY_ATTRS = {
+    "nguoi_ban": ("ten", "ma_so_thue", "dia_chi"),
+    "nguoi_mua": ("ten", "ma_so_thue", "dia_chi", "ten_nguoi_mua"),
+}
+
+
+def _merge_page_data(page_data: List[OcrInvoiceData]) -> OcrInvoiceData:
+    """Merge one OcrInvoiceData per page into the invoice-level object.
+
+    Page order is priority: a scalar or party sub-field is taken from the
+    first page that extracted a non-empty value, so a two-page invoice keeps
+    everything page 1 produced and only gains what later pages add (the
+    totals block, the tail of the line-item table). Line items are
+    concatenated in page order because the item table is what spans pages.
+
+    A single-page invoice returns page 1's object unchanged, so the 11-file
+    real corpus produces the same data as the old single-page pipeline.
+    """
+    base = page_data[0]
+    if len(page_data) == 1:
+        return base
+
+    update: dict = {}
+
+    for name in _MERGE_SCALARS:
+        if getattr(base, name, None) not in (None, ""):
+            continue
+        for other in page_data[1:]:
+            val = getattr(other, name, None)
+            if val not in (None, ""):
+                update[name] = val
+                break
+
+    for party, attrs in _PARTY_ATTRS.items():
+        base_party = getattr(base, party, None)
+        party_update: dict = {}
+        for attr in attrs:
+            current = (getattr(base_party, attr, None)
+                       if base_party is not None else None)
+            if current not in (None, ""):
+                continue
+            for other in page_data[1:]:
+                other_party = getattr(other, party, None)
+                if other_party is None:
+                    continue
+                val = getattr(other_party, attr, None)
+                if val not in (None, ""):
+                    party_update[attr] = val
+                    break
+        if base_party is None:
+            if party_update:
+                model_cls = (OcrSellerData if party == "nguoi_ban"
+                             else OcrBuyerData)
+                update[party] = model_cls(**party_update)
+        elif party_update:
+            update[party] = base_party.model_copy(update=party_update)
+
+    items = list(base.chi_tiet_hang_hoa or [])
+    for other in page_data[1:]:
+        items.extend(other.chi_tiet_hang_hoa or [])
+    if len(items) != len(base.chi_tiet_hang_hoa or []):
+        update["chi_tiet_hang_hoa"] = items
+
+    return base.model_copy(update=update) if update else base
+
+
+# --------------------------------------------------------------------------
 # Top-level orchestrator
 # --------------------------------------------------------------------------
 
@@ -665,6 +861,96 @@ class InvoiceOcrPipeline:
         self.llm_client = None
         self.llm_threshold = 0.7  # validators.confidence below this triggers LLM
 
+    def _extract_page(self, img_bgr: np.ndarray) -> dict:
+        """Stages 1-6 on one page image; returns a plain record.
+
+        Everything schema_extract needs is page-relative: region segmentation
+        (segment_page) partitions a single page's geometry, the grid columns
+        belong to that page's table, and the extractor's spatial rules (value
+        below label, wrapped value, column band) are expressed in the page's
+        own coordinates. A multi-page invoice is therefore extracted page by
+        page and the records are merged afterwards (_merge_page_data).
+        """
+        from extractors.schema_extractor import extract as schema_extract
+        from provider_classifier import classify_lines
+
+        debug = StageDebug()
+        page = preprocess(img_bgr)
+        debug.preprocessed_size = (page.shape[1], page.shape[0])
+
+        debug.text_lines = self.text.extract(page)
+        # PaddleOCR emits detections in network order, not reading order.
+        # Normalise once here so every downstream consumer (cell assembly,
+        # candidate resolution, the debug dump) sees one stable
+        # top-to-bottom, left-to-right sequence.
+        debug.text_lines.sort(key=lambda tl: (tl.bbox[1], tl.bbox[0]))
+        debug.table_bboxes = self.detector.detect(page)
+
+        cells: List[TableCell] = []
+        structurer_error: Optional[str] = None
+        if debug.table_bboxes:
+            x0, y0, x1, y1 = debug.table_bboxes[0]
+            table_crop = page[y0:y1, x0:x1]
+            try:
+                cells = self.structurer.recognize(table_crop)
+                # cell bboxes come back in crop coords — translate to page coords
+                for c in cells:
+                    cx0, cy0, cx1, cy1 = c.bbox
+                    c.bbox = (cx0 + x0, cy0 + y0, cx1 + x0, cy1 + y0)
+                cells = assemble_cells(cells, debug.text_lines)
+            except Exception as se:
+                # Don't let a structurer failure throw away the text_lines
+                # work — KIE can still extract header/footer fields from
+                # text_lines alone.
+                structurer_error = f"{type(se).__name__}: {se}"
+                cells = []
+        debug.cells = cells
+
+        # Grid line detection: pick the largest detected table (most likely
+        # the line-item table) and pull vertical line x-positions out of it.
+        # KIE uses these as authoritative column boundaries when they're
+        # available, falling back to header-text bucketing when they aren't.
+        column_boundaries: List[int] = []
+        grid_table_bbox: Optional[BBox] = None
+        if debug.table_bboxes:
+            largest = max(
+                debug.table_bboxes,
+                key=lambda b: (b[2] - b[0]) * (b[3] - b[1]),
+            )
+            gx0, gy0, gx1, gy1 = largest
+            grid_crop = page[gy0:gy1, gx0:gx1]
+            v_xs, _h_ys = detect_grid_lines(grid_crop)
+            # Translate crop coords -> whole-page coords AND include the
+            # table's left/right edges as boundaries — otherwise the
+            # leftmost column (typically STT) and rightmost column fall
+            # outside every range and headers there can't be labelled.
+            column_boundaries = _merge_nearby(
+                [gx0] + [x + gx0 for x in v_xs] + [gx1],
+                tol=8,
+            )
+            grid_table_bbox = largest
+
+        # Provider classification remains as diagnostics only — the extractor
+        # doesn't branch on it any more.
+        classification = classify_lines(debug.text_lines)
+
+        # Stage A: schema-anchored extraction on this page.
+        region_diagnostics: dict = {}
+        data = schema_extract(
+            debug.text_lines, debug.cells,
+            column_boundaries=column_boundaries,
+            diagnostics=region_diagnostics,
+        )
+        return {
+            "debug": debug,
+            "structurer_error": structurer_error,
+            "column_boundaries": column_boundaries,
+            "grid_table_bbox": grid_table_bbox,
+            "classification": classification,
+            "region_diagnostics": region_diagnostics,
+            "data": data,
+        }
+
     def run(self, image_path: Path | str) -> OcrResult:
         # Schema-anchored extraction pipeline (replaces the per-provider
         # dispatcher). Two-stage:
@@ -676,9 +962,7 @@ class InvoiceOcrPipeline:
         # If validators report low confidence, llm_extractor.extract_with_llm()
         # is called as a long-tail safety net (only when self.llm_client is
         # configured). Provider classifier still runs but only for analytics.
-        from extractors.schema_extractor import extract as schema_extract
         from llm_extractor import extract_with_llm
-        from provider_classifier import classify_lines
         from validators import validate
 
         img_path = Path(image_path)
@@ -694,9 +978,9 @@ class InvoiceOcrPipeline:
                 success=False, confidence=0.0,
                 error_message=f"no readable pages in: {img_path}",
             )
-        # First-week scope: process page 1 only. Multi-page invoices are rare;
-        # extending this to merge line items across pages is straightforward
-        # but out of scope for the smoke pass.
+        # Page 1 is the anchor and the QR carrier. Every page is read: the
+        # totals block (amount in words, tax totals) and the tail of the
+        # line-item table sit on page 2 or 3 in a large share of TT78 invoices.
         img_bgr = pages[0]
 
         # -------- Tier 1: QR code -> canonical TT78 XML --------
@@ -724,75 +1008,14 @@ class InvoiceOcrPipeline:
         # -------- Tier 3: full OCR + KIE (fallback) --------
         debug = StageDebug()
         try:
-            img_bgr = preprocess(img_bgr)
-            debug.preprocessed_size = (img_bgr.shape[1], img_bgr.shape[0])
+            page_records = [self._extract_page(page) for page in pages]
 
-            debug.text_lines = self.text.extract(img_bgr)
-            # PaddleOCR emits detections in network order, not reading order.
-            # Normalise once here so every downstream consumer (cell assembly,
-            # candidate resolution, the debug dump) sees one stable
-            # top-to-bottom, left-to-right sequence.
-            debug.text_lines.sort(key=lambda tl: (tl.bbox[1], tl.bbox[0]))
-            debug.table_bboxes = self.detector.detect(img_bgr)
+            # Page-1 record backs the legacy top-level raw_response fields;
+            # the per-page detail is written under "pages" below.
+            debug = page_records[0]["debug"]
+            data = _merge_page_data([rec["data"] for rec in page_records])
 
-            cells: List[TableCell] = []
-            structurer_error: Optional[str] = None
-            if debug.table_bboxes:
-                x0, y0, x1, y1 = debug.table_bboxes[0]
-                table_crop = img_bgr[y0:y1, x0:x1]
-                try:
-                    cells = self.structurer.recognize(table_crop)
-                    # cell bboxes come back in crop coords — translate to page coords
-                    for c in cells:
-                        cx0, cy0, cx1, cy1 = c.bbox
-                        c.bbox = (cx0 + x0, cy0 + y0, cx1 + x0, cy1 + y0)
-                    cells = assemble_cells(cells, debug.text_lines)
-                except Exception as se:
-                    # Don't let a structurer failure throw away the text_lines
-                    # work — KIE can still extract header/footer fields from
-                    # text_lines alone.
-                    structurer_error = f"{type(se).__name__}: {se}"
-                    cells = []
-            debug.cells = cells
-
-            # Grid line detection: pick the largest detected table (most
-            # likely the line-item table) and pull vertical line x-positions
-            # out of it. KIE uses these as authoritative column boundaries
-            # when they're available, falling back to header-text bucketing
-            # when they aren't.
-            column_boundaries: List[int] = []
-            grid_table_bbox: Optional[BBox] = None
-            if debug.table_bboxes:
-                largest = max(
-                    debug.table_bboxes,
-                    key=lambda b: (b[2] - b[0]) * (b[3] - b[1]),
-                )
-                gx0, gy0, gx1, gy1 = largest
-                grid_crop = img_bgr[gy0:gy1, gx0:gx1]
-                v_xs, _h_ys = detect_grid_lines(grid_crop)
-                # Translate crop coords -> whole-page coords AND include the
-                # table's left/right edges as boundaries — otherwise the
-                # leftmost column (typically STT) and rightmost column fall
-                # outside every range and headers there can't be labelled.
-                column_boundaries = _merge_nearby(
-                    [gx0] + [x + gx0 for x in v_xs] + [gx1],
-                    tol=8,
-                )
-                grid_table_bbox = largest
-
-            # Provider classification remains as diagnostics only — the
-            # extractor doesn't branch on it any more.
-            classification = classify_lines(debug.text_lines)
-
-            # Stage A: schema-anchored extraction.
-            region_diagnostics: dict = {}
-            data = schema_extract(
-                debug.text_lines, debug.cells,
-                column_boundaries=column_boundaries,
-                diagnostics=region_diagnostics,
-            )
-
-            # Stage B: validators.
+            # Stage B: validators on the merged invoice-level data.
             validation_report = validate(data)
 
             # Stage C: LLM fallback when validators flag inconsistency
@@ -805,8 +1028,13 @@ class InvoiceOcrPipeline:
                 and self.llm_client is not None
             ):
                 hint = data.model_dump(mode="json") if hasattr(data, "model_dump") else None
+                all_lines = [
+                    tl
+                    for rec in page_records
+                    for tl in rec["debug"].text_lines
+                ]
                 llm_result = extract_with_llm(
-                    debug.text_lines, client=self.llm_client, hint=hint,
+                    all_lines, client=self.llm_client, hint=hint,
                 )
                 llm_diagnostic = {
                     "invoked": True,
@@ -824,38 +1052,67 @@ class InvoiceOcrPipeline:
                     "reason": "no LLM client configured",
                 }
 
-            # Dump all text lines + cells, sorted top-to-bottom by bbox y.
-            sorted_lines = sorted(
-                debug.text_lines, key=lambda tl: (tl.bbox[1], tl.bbox[0])
-            )
-            sorted_cells = sorted(
-                debug.cells, key=lambda c: (c.bbox[1], c.bbox[0])
-            )
-            text_samples = [
-                {"bbox": list(tl.bbox), "text": tl.text}
-                for tl in sorted_lines
-            ]
-            cell_samples = [
-                {"bbox": list(c.bbox), "text": c.text}
-                for c in sorted_cells
-            ]
+            # Per-page dump of text lines + cells, sorted top-to-bottom.
+            def _page_samples(rec: dict) -> tuple:
+                lines = sorted(
+                    rec["debug"].text_lines,
+                    key=lambda tl: (tl.bbox[1], tl.bbox[0]),
+                )
+                cells_sorted = sorted(
+                    rec["debug"].cells,
+                    key=lambda c: (c.bbox[1], c.bbox[0]),
+                )
+                return (
+                    [{"bbox": list(tl.bbox), "text": tl.text} for tl in lines],
+                    [{"bbox": list(c.bbox), "text": c.text}
+                     for c in cells_sorted],
+                )
+
+            # The legacy top-level fields describe page 1 (that is what the
+            # single-page pipeline always emitted, and what the replay tools
+            # read); "pages" carries every page.
+            text_samples, cell_samples = _page_samples(page_records[0])
+            page_summaries = []
+            for page_no, rec in enumerate(page_records, 1):
+                p_lines, p_cells = _page_samples(rec)
+                page_summaries.append({
+                    "page": page_no,
+                    "preprocessed_size": rec["debug"].preprocessed_size,
+                    "n_text_lines": len(rec["debug"].text_lines),
+                    "n_tables": len(rec["debug"].table_bboxes),
+                    "table_bboxes": [list(b) for b in rec["debug"].table_bboxes],
+                    "n_cells": len(rec["debug"].cells),
+                    "structurer_error": rec["structurer_error"],
+                    "column_boundaries": rec["column_boundaries"],
+                    "grid_table_bbox": (list(rec["grid_table_bbox"])
+                                        if rec["grid_table_bbox"] else None),
+                    "provider": rec["classification"].to_dict(),
+                    "regions": rec["region_diagnostics"],
+                    "text_samples": p_lines,
+                    "cell_samples": p_cells,
+                })
+
+            first = page_records[0]
             raw = json.dumps({
                 "tier": "ocr_kie",
                 "qr_payloads_unused": qr_payloads,
-                "regions": region_diagnostics,
-                "provider": classification.to_dict(),
+                "regions": first["region_diagnostics"],
+                "provider": first["classification"].to_dict(),
                 "validation": validation_report.to_dict(),
                 "llm": llm_diagnostic,
+                "n_pages": len(page_records),
                 "preprocessed_size": debug.preprocessed_size,
                 "n_text_lines": len(debug.text_lines),
                 "n_tables": len(debug.table_bboxes),
                 "table_bboxes": [list(b) for b in debug.table_bboxes],
                 "n_cells": len(debug.cells),
-                "structurer_error": structurer_error,
-                "column_boundaries": column_boundaries,
-                "grid_table_bbox": list(grid_table_bbox) if grid_table_bbox else None,
+                "structurer_error": first["structurer_error"],
+                "column_boundaries": first["column_boundaries"],
+                "grid_table_bbox": (list(first["grid_table_bbox"])
+                                    if first["grid_table_bbox"] else None),
                 "text_samples": text_samples,
                 "cell_samples": cell_samples,
+                "pages": page_summaries,
             }, ensure_ascii=False)
 
             # Final confidence = TT78 validation confidence × extractor-completeness.

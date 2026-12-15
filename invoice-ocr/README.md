@@ -208,7 +208,29 @@ python -c "import sys; print(sys.version)"            # should say 3.11.x
 python -c "import torch, paddle, paddleocr, vietocr"  # no errors = good
 ```
 
-Model weights (a few hundred MB total) download to `~/.cache` on first run.
+### Model weights and offline operation
+
+The pipeline is offline by default: at inference time it never reaches the
+Internet. All weights are read from local caches:
+
+- `~/.cache/huggingface` - TableTransformer (`microsoft/table-transformer-detection`)
+- `~/.paddleocr/whl` - PaddleOCR detection and PP-Structure SLANet
+- `~/.cache/vietocr/vgg_transformer.pth` - VietOCR recognition (override with
+  `INVOICE_OCR_VIETOCR_WEIGHTS`)
+- VietOCR's YAML config is vendored at `configs/vietocr_vgg_transformer.yml`;
+  upstream `Cfg.load_config_from_name()` fetched it over HTTP on every start,
+  which the pipeline no longer calls.
+
+On a fresh machine, populate those caches once during setup and then go offline:
+
+```powershell
+$env:INVOICE_OCR_ALLOW_DOWNLOAD = "1"   # first-time setup only
+python run_e2e.py <sample-image-or-pdf>
+$env:INVOICE_OCR_ALLOW_DOWNLOAD = ""
+```
+
+Without the flag, a missing weight raises `FileNotFoundError` naming the cache
+path it expected, instead of silently downloading.
 
 ---
 

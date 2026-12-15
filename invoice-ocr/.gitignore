@@ -17,12 +17,21 @@ inference/
 
 # Local artifacts
 out/
+out*.json
 samples/synthetic/
-samples/real/
 samples/cache/
 *.png.json
 *.jpg.json
+*.predicted.json
 .ipynb_checkpoints/
+
+# Confidential evaluation corpus - NEVER commit. Kept locally only:
+# data/              TT78 XML records + labels (hddt_xml, hddt_render)
+# samples/real_invoices/  real invoice PDFs, labels, archived predictions
+# eval/diagnostics/  dumps derived from the same invoices
+data/
+samples/real_invoices/
+eval/diagnostics/
 
 # IDE
 .vscode/
